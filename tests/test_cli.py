@@ -1,0 +1,134 @@
+import io
+import json
+import os
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+from rich.console import Console
+
+from server_help import cli
+from server_help.parser import parse_markdown
+
+SAMPLE = """## A
+
+### One
+
+- 可插入：`echo one` <!-- cmd -->
+- 仅说明：`/etc/one`
+
+## B
+
+- 直接条目：Ctrl+a
+"""
+
+
+def line_for(node):
+    return "{0}\t{1}".format(node.id, node.title)
+
+
+class NavigationLoopTests(unittest.TestCase):
+    def setUp(self):
+        self.root = parse_markdown(SAMPLE)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        env = patch.dict(os.environ, {"XDG_CACHE_HOME": self.tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        self.console = Console(file=io.StringIO())
+
+    def test_pick_enters_section_and_returns_command(self):
+        section = self.root.children[0].children[0]
+        command_entry = section.children[0]
+
+        responses = [
+            ("", line_for(self.root.children[0])),  # enter category
+            ("", line_for(section)),                # enter section
+            ("", line_for(command_entry)),          # pick command
+        ]
+
+        def fake_fzf(*args, **kwargs):
+            return responses.pop(0)
+
+        with patch("server_help.cli._fzf", side_effect=fake_fzf):
+            result = cli._run_navigation(
+                self.root, "hash", "test-pid", self.console, pick=True
+            )
+        self.assertEqual(result, "echo one")
+
+    def test_non_command_entry_does_not_return(self):
+        category = self.root.children[0]
+        section = category.children[0]
+        plain_entry = section.children[1]
+
+        calls = []
+        responses = [
+            ("", line_for(category)),
+            ("", line_for(section)),
+            ("", line_for(plain_entry)),
+            (None, None),  # Esc
+        ]
+
+        def fake_fzf(*args, **kwargs):
+            calls.append(kwargs.get("header", ""))
+            return responses.pop(0)
+
+        with patch("server_help.cli._fzf", side_effect=fake_fzf):
+            result = cli._run_navigation(
+                self.root, "hash", "test-pid", self.console, pick=True
+            )
+        self.assertIsNone(result)
+        self.assertTrue(any("没有可插入命令" in header for header in calls))
+
+    def test_browse_esc_returns_none(self):
+        with patch("server_help.cli._fzf", return_value=(None, None)):
+            result = cli._run_navigation(
+                self.root, "hash", "test-pid", self.console, pick=False
+            )
+        self.assertIsNone(result)
+
+    def test_esc_saves_highlighted_cursor(self):
+        section = self.root.children[0].children[0]
+        with patch("server_help.cli._fzf", return_value=("esc", line_for(section))):
+            result = cli._run_navigation(
+                self.root, "hash", "test-pid", self.console, pick=False
+            )
+        self.assertIsNone(result)
+        from server_help import state
+
+        data = json.loads(state.state_path("test-pid").read_text(encoding="utf-8"))
+        self.assertEqual(data["cursor"], section.id)
+
+    def test_search_locates_node(self):
+        entry = self.root.children[1].children[0]
+        with patch("server_help.cli._fzf", return_value=(None, line_for(entry))):
+            found = cli._search(self.root, None)
+        self.assertIs(found, entry)
+
+
+class MainOutputTests(unittest.TestCase):
+    def test_pick_writes_only_command_to_stdout(self):
+        md = Path(__file__).resolve().parent.parent / "help.md"
+        out, err = io.StringIO(), io.StringIO()
+        with patch("server_help.cli._run_navigation", return_value="docker ps"):
+            with redirect_stdout(out), redirect_stderr(err):
+                code = cli.main(["--pick", "--md", str(md), "--shell-pid", "123"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.getvalue(), "docker ps\n")
+        self.assertEqual(err.getvalue(), "")
+
+    def test_pick_without_selection_writes_nothing(self):
+        md = Path(__file__).resolve().parent.parent / "help.md"
+        out, err = io.StringIO(), io.StringIO()
+        with patch("server_help.cli._run_navigation", return_value=None):
+            with redirect_stdout(out), redirect_stderr(err):
+                code = cli.main(["--pick", "--md", str(md), "--shell-pid", "123"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(err.getvalue(), "")
+
+
+if __name__ == "__main__":
+    unittest.main()
