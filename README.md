@@ -1,0 +1,105 @@
+# helpme
+
+轻量级 Linux 服务器终端交互式帮助工具。使用单个 Markdown 文件维护帮助内容，通过 `fzf` 浏览和搜索，通过 Rich 阅读正文。
+
+- `help`：树形浏览、展开/折叠、全文搜索、Rich 阅读。
+- `help --pick`：供 Bash Readline Widget 调用，只把选中命令写入输入缓冲区，**绝不自动执行**。
+- `help --reset`：清除当前 Shell 会话的浏览位置。
+
+## 安装（Ubuntu 24.04）
+
+```bash
+sudo apt update
+sudo apt install fzf python3 python3-venv
+
+sudo mkdir -p /opt/server-help
+sudo chown "$USER":"$USER" /opt/server-help
+# 将本仓库文件放到 /opt/server-help
+
+cd /opt/server-help
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+在 `~/.bashrc` 中加入：
+
+```bash
+source /opt/server-help/shell/help.bash
+```
+
+重新登录或执行 `source ~/.bashrc` 后即可使用。`help` 是 Shell 函数，会覆盖 Bash 内置的 `help`；如需内置帮助可用 `builtin help`。
+
+## 使用
+
+```bash
+help                 # 浏览
+help --pick          # 命令选择模式（通常由 Ctrl+G 调用）
+help --reset         # 重置当前 Shell 的浏览位置
+```
+
+快捷键：
+
+| 按键 | 行为 |
+|---|---|
+| Enter | 分类/分区：展开并进入第一项；条目：阅读（浏览模式）或插入命令（`--pick`） |
+| ← / → | 折叠 / 展开分类或分区；无法折叠时 ← 返回父级 |
+| Ctrl+O | 用 Rich 阅读当前节点的完整内容 |
+| Ctrl+S | 搜索全部帮助内容（含未展开节点）；Enter 定位到原位置 |
+| Ctrl+R | 返回根目录（折叠全部分类） |
+| Esc | 退出（搜索模式下返回导航） |
+| Ctrl+G | 在 Shell 中呼出命令选择器 |
+
+正文通过 Rich 直接打印到终端，而不是 fzf 预览区，因此可以用终端原生鼠标选择复制。在 tmux 中如被鼠标模式接管，按住 Shift 拖选。
+
+## 命令标记
+
+只有带 `<!-- cmd -->` 标记的条目才会被识别为可插入命令：
+
+```markdown
+- 查看运行中容器：`docker ps` <!-- cmd -->
+- 配置目录：`/etc/nginx`
+```
+
+命令取条目中**最后一个**行内代码。这样路径、快捷键、参数以及描述中的其他行内代码不会被误识别。标记在 Rich 渲染时不可见。
+
+## 内容维护
+
+直接编辑 `help.md`，无需重启或生成菜单文件：
+
+- `##`：一级分类
+- `###`：二级分区
+- `**粗体**`：分区内的分组标题
+- `-`：帮助条目
+- 围栏代码块：配置或多行示例
+
+分组可省略；`##` 下可以直接写条目。导航结构在每次启动时从 Markdown AST 重建。
+
+## 浏览状态
+
+状态保存在 `~/.cache/server-help/state-<shell-pid>.json`，按 Shell 会话隔离。不同 SSH 窗口互不影响；Markdown 内容变更导致节点失效时会自动回退到根目录。
+
+## 开发与测试
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python -m unittest discover -s tests -v
+```
+
+测试覆盖 Markdown 解析树、命令标记提取、展开/折叠、全文搜索、状态恢复和 `--pick` 的 stdout 纯净性。
+
+## 结构
+
+```text
+help.py                 # 入口
+help.md                 # 唯一内容源
+server_help/
+  cli.py                # 参数解析、fzf 循环
+  parser.py             # Markdown AST -> 内容树
+  navigation.py         # 可见节点、展开/折叠
+  search.py             # 全量搜索
+  renderer.py           # Rich 阅读视图
+  state.py              # 按 Shell 会话保存状态
+shell/help.bash         # help 函数与 Ctrl+G Widget
+tests/                  # unittest
+```
