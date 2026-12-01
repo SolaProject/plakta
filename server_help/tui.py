@@ -197,12 +197,15 @@ class Tui:
 
     def _node_icon(self, node: Node) -> str:
         if node.kind in ("category", "section"):
-            return "-" if node.id in self.expanded else "+"
+            if not node.children:
+                return "•"
+            return "▼" if node.id in self.expanded else "▶"
         if node.kind == "group":
-            return "="
+            # Groups are always expanded; an empty group is just a label.
+            return "▼" if node.children else "•"
         if node.kind == "entry" and node.command:
             return "$"
-        return "."
+        return "•"
 
     def _visible(self) -> List[Tuple[Node, int]]:
         return navigation.visible_nodes(self.root, self.expanded, self.focus)

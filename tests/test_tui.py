@@ -50,6 +50,27 @@ class TuiLogicTests(unittest.TestCase):
     def test_initial_view_is_collapsed_categories(self):
         self.assertEqual([n.title for n, _d in self.app._visible()], ["A", "B"])
 
+    def test_node_icons(self):
+        category = self.root.children[0]
+        section = category.children[0]
+        command_entry = section.children[0]
+        info_entry = section.children[1]
+        self.assertEqual(self.app._node_icon(category), "▶")
+        self.app.expanded.add(category.id)
+        self.assertEqual(self.app._node_icon(category), "▼")
+        self.assertEqual(self.app._node_icon(command_entry), "$")
+        self.assertEqual(self.app._node_icon(info_entry), "•")
+
+        empty_group_root = parse_markdown(CONFIG)
+        empty_group = empty_group_root.children[0].children[0].children[0]
+        self.assertEqual(self.app._node_icon(empty_group), "•")
+
+        group_root = parse_markdown(
+            "## A\n\n### S\n\n**G**\n\n- x：`echo x` <!-- cmd -->\n"
+        )
+        group = group_root.children[0].children[0].children[0]
+        self.assertEqual(self.app._node_icon(group), "▼")
+
     def test_enter_focuses_category(self):
         self.app._enter()
         self.assertEqual(self.app.focus.title, "A")
