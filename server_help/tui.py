@@ -50,6 +50,9 @@ class Tui:
         self.notice = ""
         self.quit = False
         self.stdscr = None
+        # Fallbacks for terminals without 256-color support.
+        self.selected_attr = curses.A_REVERSE
+        self.accent_attr = curses.A_REVERSE | curses.A_BOLD
 
     # ---------------------------------------------------------------- lifecycle
 
@@ -146,10 +149,22 @@ class Tui:
         try:
             curses.start_color()
             curses.use_default_colors()
-            curses.init_pair(1, curses.COLOR_CYAN, -1)
-            curses.init_pair(2, curses.COLOR_GREEN, -1)
-            curses.init_pair(3, curses.COLOR_YELLOW, -1)
-            curses.init_pair(4, curses.COLOR_MAGENTA, -1)
+        except curses.error:
+            return
+        if curses.COLORS >= 256:
+            # xterm 256 palette: 236 is exactly #303030.  #d79921 has no exact
+            # entry; 172 (#d78700) is the closest orange/yellow.
+            try:
+                curses.init_pair(1, -1, 236)   # selected text, #303030 bg
+                curses.init_pair(2, 172, 236)  # accent block on same bg
+                self.selected_attr = curses.color_pair(1)
+                self.accent_attr = curses.color_pair(2)
+                return
+            except curses.error:
+                pass
+        try:
+            curses.init_pair(2, curses.COLOR_YELLOW, -1)
+            self.accent_attr = curses.color_pair(2) | curses.A_REVERSE | curses.A_BOLD
         except curses.error:
             pass
 
@@ -164,11 +179,21 @@ class Tui:
         except curses.error:
             pass
 
-    def _color(self, pair: int) -> int:
-        try:
-            return curses.color_pair(pair)
-        except curses.error:
-            return 0
+    def _draw_row(self, y: int, text: str, selected: bool) -> None:
+        height, width = self.stdscr.getmaxyx()
+        if selected:
+            # Fill the whole row with #303030, then put the accent block in the
+            # reserved left gutter and the text on top of the same background.
+            try:
+                self.stdscr.addnstr(
+                    y, 0, " " * max(1, width), max(1, width), self.selected_attr
+                )
+            except curses.error:
+                pass
+            self._safe(y, 0, "▍", self.accent_attr)
+            self._safe(y, 1, text, self.selected_attr)
+        else:
+            self._safe(y, 1, text, 0)
 
     def _node_icon(self, node: Node) -> str:
         if node.kind in ("category", "section"):
@@ -215,7 +240,7 @@ class Tui:
         self.stdscr.erase()
         height, width = self.stdscr.getmaxyx()
         if height < 4 or width < 20:
-            self._safe(0, 0, "终端太小", self._color(3))
+            self._safe(0, 0, "终端太小", curses.A_BOLD)
             self.stdscr.refresh()
             return
 
@@ -227,7 +252,7 @@ class Tui:
 
     def _draw_nav(self, height: int, width: int) -> None:
         location = "根目录" if self.focus.kind == "root" else self.focus.breadcrumb
-        self._safe(0, 0, "位置: " + location, self._color(1) | curses.A_BOLD)
+        self._safe(0, 0, "位置: " + location, curses.A_BOLD)
         self._safe(1, 0, HEADER, curses.A_DIM)
 
         visible = self._visible()
@@ -242,25 +267,16 @@ class Tui:
                 break
             node, depth = visible[index]
             text = "  " * depth + self._node_icon(node) + " " + node.title
-            attr = 0
-            if node.kind in ("category", "section"):
-                attr = curses.A_BOLD
-            elif node.kind == "entry" and node.command:
-                attr = self._color(2)
-            elif node.kind == "group":
-                attr = self._color(4)
-            if index == selected:
-                attr |= curses.A_REVERSE
-            self._safe(top + row, 0, text, attr)
+            self._draw_row(top + row, text, index == selected)
 
         footer = self.notice or "{0} 项 · 位置 {1}".format(
             len(visible), selected + 1
         )
-        self._safe(height - 1, 0, footer, self._color(3))
+        self._safe(height - 1, 0, footer, curses.A_DIM)
 
     def _draw_search(self, height: int, width: int) -> None:
         query_text = "搜索: " + self.query + "▏"
-        self._safe(0, 0, query_text, self._color(1) | curses.A_BOLD)
+        self._safe(0, 0, query_text, curses.A_BOLD)
         self._safe(1, 0, SEARCH_HEADER, curses.A_DIM)
 
         top, bottom = self._body_bounds()
@@ -271,16 +287,14 @@ class Tui:
             if index >= len(self.results):
                 break
             node, breadcrumb = self.results[index]
-            text = breadcrumb
-            attr = self._color(2) if node.command else 0
-            if index == self.result_index:
-                attr |= curses.A_REVERSE
-            self._safe(top + row, 0, text, attr)
+            self._draw_row(
+                top + row, breadcrumb, index == self.result_index
+            )
 
         footer = "{0} 条结果".format(len(self.results))
         if self.notice:
             footer = footer + " · " + self.notice
-        self._safe(height - 1, 0, footer, self._color(3))
+        self._safe(height - 1, 0, footer, curses.A_DIM)
 
     # ---------------------------------------------------------------- keys
 

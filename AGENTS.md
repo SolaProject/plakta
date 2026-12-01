@@ -95,6 +95,7 @@ expanding the focus itself pollutes state.
 - `renderer.wait_for_enter()` must read one raw byte and restore termios;
   flush pending escape bytes so they do not leak into the TUI.
 - Search is pure Python fuzzy matching; no external fuzzy finder.
+- Selected-row styling: fill the full row with xterm palette 236 (exact `#303030`), draw a `▍` gutter in palette 172 (nearest 256-color to `#d79921`), and keep all content text default foreground. Do not reintroduce per-type colors (category/command/group). Terminals without 256 colors fall back to reverse video.
 
 ## Rendering gotchas
 
