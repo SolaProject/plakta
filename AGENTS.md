@@ -82,13 +82,14 @@ Rich output and must be stripped before rendering/searching.
 ## fzf interaction
 
 - `main()` detects `fzf --version` and selects a mode:
-  - fzf >= 0.45: single-process mode using `transform()` + `reload-sync` + `pos`; Python helper `--fzf-action` computes the next state/list.
+  - fzf >= 0.45: single-process mode using `transform()` + `reload-sync` + `pos`.
   - older fzf or `--legacy`: relaunch fzf after each action (compatibility loop).
-- In single-process mode every key binding is `key:transform(<help.py --fzf-action ...>)`. The helper writes the new candidate list/state and prints exactly one action string; never print diagnostics on stdout.
-- The helper is invoked with `{1}` (current ID). When a query has zero matches the placeholder is empty; left/right must use the saved cursor, and Enter must be a no-op.
+- Single-process mode starts a **session-scoped persistent helper**: `help.py --serve` on `127.0.0.1:<random port>` with a random token. It holds the parsed tree in memory and exits when its parent process dies.
+- Each fzf binding is `key:transform(<bash /dev/tcp client>)`. `--with-shell=/bin/bash -c` is required for `/dev/tcp`. Do not go back to spawning Python per key.
+- The Bash client sends `action<TAB>current-id<TAB>token` and reads one action line. The helper uses the saved cursor when `{1}` is empty (zero-match query); Enter with an empty current ID must be a no-op.
 - `transform()` was added in fzf 0.45.0; `reload-sync` and 1-based `pos` exist in 0.44. Ubuntu 24.04 apt fzf is 0.44.1, so it uses the compatibility loop unless the user installs newer fzf.
 - Reading/search still leave fzf intentionally, then relaunch navigation; only navigation actions are in-place.
-- The per-key helper must stay fast: `cli.py` lazily imports Rich only in `main()`/`_render`, so helper startup does not load Rich/Pygments. Do not add heavy imports to the helper path; each navigation key forks a fresh Python process and fzf blocks on `reload-sync`.
+- Keep `cli.py` helper imports lean: Rich is imported lazily in `main()`/`_render`. The persistent helper must not import Rich/Pygments; per-request handling is kept in-memory and normally under 1ms.
 - Lines are `id<TAB>display`; fzf uses `--with-nth=2` so the ID is hidden and the display field is searchable.
 - Do **not** add `--nth=2`: after `--with-nth`, `--nth` indexes the transformed line and breaks matching.
 - Search is forced case-insensitive with `--ignore-case` in both modes.
@@ -126,6 +127,8 @@ Ctrl+O is the explicit way to read them.
 
 - Files: `~/.cache/server-help/state-<shell-pid>.json`.
 - Single-process helper files: `~/.cache/server-help/nav-<shell-pid>.list` and `nav-<shell-pid>.result.json`. The result file is one-shot and cleared before each fzf start.
+- Parsed tree cache: `~/.cache/server-help/tree-v1-<sha1>.pickle`, keyed by the `help.md` hash. It stores the whole `Node` tree with pickle (local user-owned cache only). Corrupt/stale caches must fall back to `parse_markdown`.
+- The helper uses `--md-hash` to load the cache without re-reading/re-parsing Markdown; keep the cache version constant in sync with `Node` shape changes.
 - Pass `$BASHPID` from the Bash widget; direct `help` falls back to `os.getppid()`.
 - `STATE_VERSION` is 2 and persists `focus`, `expanded`, and `cursor`. Version 1 files are ignored so an upgrade starts fully collapsed.
 - `default_expanded()` is empty; do not reintroduce auto-expanded categories.

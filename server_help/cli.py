@@ -12,12 +12,16 @@ import argparse
 import hashlib
 import json
 import os
+import pickle
 import re
+import secrets
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, List, Optional, Sequence, Set, Tuple
 
@@ -45,6 +49,7 @@ PICK_HEADER = (
 
 TRANSFORM_MIN_VERSION = (0, 45, 0)
 FZF_ACTION_KEYS = ("right", "left", "enter", "ctrl-o", "ctrl-s", "ctrl-r", "esc")
+TREE_CACHE_VERSION = 1
 
 
 class FzfError(RuntimeError):
@@ -229,6 +234,82 @@ def _write_atomic(path: Path, text: str) -> None:
     finally:
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)
+
+
+def _write_bytes_atomic(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=path.name + ".", suffix=".tmp", dir=str(path.parent)
+    )
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.replace(tmp_name, path)
+    finally:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+
+
+def _tree_cache_path(md_hash: str) -> Path:
+    return state.cache_dir() / "tree-v{0}-{1}.pickle".format(
+        TREE_CACHE_VERSION, md_hash
+    )
+
+
+def _load_cached_tree(md_hash: str) -> Optional[Node]:
+    # Local, user-owned cache written by this program.  The hash in the filename
+    # invalidates it whenever help.md changes.
+    try:
+        with _tree_cache_path(md_hash).open("rb") as handle:
+            payload = pickle.load(handle)
+    except (OSError, pickle.PickleError, EOFError, AttributeError, ValueError):
+        return None
+    if (
+        isinstance(payload, tuple)
+        and len(payload) == 2
+        and payload[0] == TREE_CACHE_VERSION
+        and isinstance(payload[1], Node)
+    ):
+        return payload[1]
+    return None
+
+
+def _save_cached_tree(md_hash: str, root: Node) -> None:
+    path = _tree_cache_path(md_hash)
+    try:
+        _write_bytes_atomic(
+            path, pickle.dumps((TREE_CACHE_VERSION, root), pickle.HIGHEST_PROTOCOL)
+        )
+        for old in path.parent.glob("tree-v*-*.pickle"):
+            if old != path:
+                try:
+                    old.unlink()
+                except OSError:
+                    pass
+    except OSError:
+        pass
+
+
+def _load_tree(md_path: Path, text: str, md_hash: str) -> Node:
+    cached = _load_cached_tree(md_hash)
+    if cached is not None:
+        return cached
+    root = parse_markdown(text)
+    _save_cached_tree(md_hash, root)
+    return root
+
+
+def _load_tree_by_hash(md_hash: str, md_path: Path) -> Optional[Node]:
+    cached = _load_cached_tree(md_hash)
+    if cached is not None:
+        return cached
+    try:
+        text = md_path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    root = parse_markdown(text)
+    _save_cached_tree(md_hash, root)
+    return root
 
 
 def _write_list(path: Path, lines: Sequence[str]) -> None:
@@ -435,35 +516,24 @@ def _run_navigation(
         _save(path, root, expanded, cursor_node.id if cursor_node else None, md_hash, focus)
 
 
-def _helper_command(
-    shell_pid: object, md_path: Path, pick: bool, action: str
-) -> str:
-    script = Path(__file__).resolve().parent.parent / "help.py"
-    parts = [
-        sys.executable,
-        str(script),
-        "--fzf-action",
-        action,
-        "--node",
-        "{1}",
-        "--shell-pid",
-        str(shell_pid),
-        "--md",
-        str(md_path),
-    ]
-    if pick:
-        parts.append("--pick")
-    # Keep the fzf placeholder unquoted so fzf can substitute the current ID.
-    return " ".join(
-        part if part == "{1}" else shlex.quote(part) for part in parts
+def _helper_client(action: str, port: int, token: str) -> str:
+    # fzf runs transform() commands with --with-shell ("/bin/bash -c").
+    # /dev/tcp is a Bash builtin, so no per-key Python process is started.
+    template = (
+        "exec 3<>/dev/tcp/127.0.0.1/{port} 2>/dev/null || "
+        "{{ printf 'change-header(helper 不可用)\\n'; exit 0; }}; "
+        "printf '%s\\t%s\\t%s\\n' {action} {{1}} {token} >&3; "
+        "IFS= read -r -t 3 -u 3 reply || reply='change-header(helper 超时)'; "
+        "printf '%s\\n' \"$reply\"; exec 3<&-"
     )
+    return template.format(port=port, action=action, token=token)
 
 
 def _single_process_args(
     header: str,
     pick: bool,
-    shell_pid: object,
-    md_path: Path,
+    port: int,
+    token: str,
     start_index: int,
 ) -> List[str]:
     args = [
@@ -475,6 +545,7 @@ def _single_process_args(
         "--ansi",
         "--sync",
         "--ignore-case",
+        "--with-shell=/bin/bash -c",
         "--delimiter=\\t",
         "--with-nth=2",
         "--header={0}".format(header),
@@ -493,12 +564,163 @@ def _single_process_args(
         ("ctrl-s", "ctrl-s"),
         ("ctrl-r", "ctrl-r"),
         ("esc", "esc"),
-        ("ctrl-c", "esc"),
     ]
     for key, action in bindings:
-        command = _helper_command(shell_pid, md_path, pick, action)
-        args.append("--bind={0}:transform({1})".format(key, command))
+        args.append(
+            "--bind={0}:transform({1})".format(
+                key, _helper_client(action, port, token)
+            )
+        )
+    # Keep a direct escape hatch even if the helper/socket dies.
+    args.append("--bind=ctrl-c:abort")
     return args
+
+
+def _free_port() -> int:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+    finally:
+        sock.close()
+
+
+def _start_helper(
+    md_path: Path,
+    md_hash: str,
+    shell_pid: object,
+    pick: bool,
+) -> Tuple[subprocess.Popen, int, str]:
+    port = _free_port()
+    token = secrets.token_hex(16)
+    script = Path(__file__).resolve().parent.parent / "help.py"
+    args = [
+        sys.executable,
+        str(script),
+        "--serve",
+        "--port",
+        str(port),
+        "--token",
+        token,
+        "--md",
+        str(md_path),
+        "--md-hash",
+        md_hash,
+        "--shell-pid",
+        str(shell_pid),
+        "--parent-pid",
+        str(os.getpid()),
+    ]
+    if pick:
+        args.append("--pick")
+    try:
+        proc = subprocess.Popen(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError as exc:
+        raise FzfError("无法启动常驻 helper：{0}".format(exc))
+
+    deadline = time.time() + 5.0
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            raise FzfError("常驻 helper 启动失败")
+        try:
+            conn = socket.create_connection(("127.0.0.1", port), timeout=0.1)
+            conn.close()
+            return proc, port, token
+        except OSError:
+            time.sleep(0.02)
+    proc.terminate()
+    raise FzfError("常驻 helper 启动超时")
+
+
+def _stop_helper(proc: subprocess.Popen) -> None:
+    if proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=1.0)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        try:
+            proc.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def _serve_helper(args: argparse.Namespace, md_path: Path) -> int:
+    """Run the session-scoped socket server used by fzf transform()."""
+    md_hash = args.md_hash
+    if not md_hash:
+        try:
+            text = md_path.read_text(encoding="utf-8")
+        except OSError as exc:
+            print("无法读取帮助文件：{0}".format(exc), file=sys.stderr)
+            return 1
+        md_hash = hashlib.sha1(text.encode("utf-8")).hexdigest()
+    root = _load_tree_by_hash(md_hash, md_path)
+    if root is None or not root.children:
+        print("helper 无法加载帮助内容", file=sys.stderr)
+        return 1
+
+    port = int(args.port or 0)
+    token = args.token or ""
+    shell_pid = args.shell_pid if args.shell_pid else os.getppid()
+    parent_pid = args.parent_pid if args.parent_pid else os.getppid()
+
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        server.bind(("127.0.0.1", port))
+        server.listen(16)
+        server.settimeout(2.0)
+        while True:
+            if os.getppid() != parent_pid:
+                break
+            try:
+                conn, _addr = server.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            with conn:
+                conn.settimeout(2.0)
+                data = b""
+                try:
+                    while b"\n" not in data and len(data) < 8192:
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            break
+                        data += chunk
+                except OSError:
+                    continue
+                line = data.split(b"\n", 1)[0].decode("utf-8", "replace")
+                parts = line.split("\t")
+                if len(parts) != 3 or parts[2] != token:
+                    response = "abort"
+                else:
+                    try:
+                        response = _handle_fzf_action(
+                            root,
+                            md_hash,
+                            shell_pid,
+                            args.pick,
+                            parts[0],
+                            parts[1],
+                        )
+                    except Exception as exc:  # keep the server alive
+                        print("helper action 失败：{0}".format(exc), file=sys.stderr)
+                        response = _header_action("helper 内部错误")
+                try:
+                    conn.sendall((response + "\n").encode("utf-8"))
+                except OSError:
+                    pass
+    finally:
+        server.close()
+    return 0
 
 
 def _handle_fzf_action(
@@ -508,12 +730,8 @@ def _handle_fzf_action(
     pick: bool,
     action: str,
     node_id: Optional[str],
-) -> int:
-    """Compute the next state/list or result for one fzf key press.
-
-    Called by fzf's transform() action.  stdout must contain only a single
-    fzf action string; all diagnostics stay on stderr.
-    """
+) -> str:
+    """Compute and return one fzf action string for a key press."""
     path = state.state_path(shell_pid)
     list_path = state.session_list_path(shell_pid)
     result_path = state.session_result_path(shell_pid)
@@ -523,15 +741,13 @@ def _handle_fzf_action(
         node = navigation.first_selectable(root, focus)
 
     if node is None:
-        sys.stdout.write(_header_action(_nav_header(focus, pick, "没有可用条目")) + "\n")
-        return 0
+        return _header_action(_nav_header(focus, pick, "没有可用条目"))
 
     if action == "enter" and not (node_id or "").strip():
         # Zero-match query: there is no highlighted item to enter.
-        sys.stdout.write(
-            _header_action(_nav_header(focus, pick, "没有匹配项；按 ← 清除搜索")) + "\n"
+        return _header_action(
+            _nav_header(focus, pick, "没有匹配项；按 ← 清除搜索")
         )
-        return 0
 
     def save(cursor_node: Optional[Node]) -> None:
         state.save_state(
@@ -543,7 +759,7 @@ def _handle_fzf_action(
             focus,
         )
 
-    def reload(cursor_node: Optional[Node], notice: str = "") -> int:
+    def reload(cursor_node: Optional[Node], notice: str = "") -> str:
         nonlocal focus
         visible, lines = _navigation_lines(root, expanded, focus)
         if not visible:
@@ -553,14 +769,11 @@ def _handle_fzf_action(
         save(cursor_node)
         _write_list(list_path, lines)
         index = navigation.visible_index(visible, cursor_node)
-        header = _nav_header(focus, pick, notice)
-        sys.stdout.write(_reload_action(list_path, index, header) + "\n")
-        return 0
+        return _reload_action(list_path, index, _nav_header(focus, pick, notice))
 
-    def finish(result: dict, action_string: str) -> int:
+    def finish(result: dict, action_string: str) -> str:
         _write_result(result_path, result)
-        sys.stdout.write(action_string + "\n")
-        return 0
+        return action_string
 
     notice = ""
 
@@ -591,10 +804,7 @@ def _handle_fzf_action(
             save(node)
             return finish({"action": "read", "node": node.id}, "abort")
         save(node)
-        sys.stdout.write(
-            _header_action(_nav_header(focus, pick, notice)) + "\n"
-        )
-        return 0
+        return _header_action(_nav_header(focus, pick, notice))
 
     if action == "right":
         if node.kind in ("category", "section"):
@@ -625,8 +835,7 @@ def _handle_fzf_action(
         save(node)
         return finish({"action": "search", "node": node.id}, "abort")
 
-    sys.stdout.write(_header_action(_nav_header(focus, pick, "未知操作")) + "\n")
-    return 0
+    return _header_action(_nav_header(focus, pick, "未知操作"))
 
 
 def _run_navigation_reload(
@@ -640,63 +849,71 @@ def _run_navigation_reload(
     """Single-process fzf loop for fzf >= 0.45 (transform + reload-sync)."""
     path = state.state_path(shell_pid)
     result_path = state.session_result_path(shell_pid)
+    helper_proc, port, token = _start_helper(
+        md_path, md_hash, shell_pid, pick
+    )
 
-    while True:
-        _clear_result(result_path)
-        expanded, cursor, focus = state.load_state(path, root, md_hash)
-        cursor_node = navigation.find_node(root, cursor)
-        if cursor_node is None:
-            cursor_node = navigation.first_selectable(root, focus)
-        visible, lines = _navigation_lines(root, expanded, focus)
-        if not visible:
-            focus = root
+    try:
+        while True:
+            _clear_result(result_path)
+            expanded, cursor, focus = state.load_state(path, root, md_hash)
+            cursor_node = navigation.find_node(root, cursor)
+            if cursor_node is None:
+                cursor_node = navigation.first_selectable(root, focus)
             visible, lines = _navigation_lines(root, expanded, focus)
             if not visible:
-                return None
+                focus = root
+                visible, lines = _navigation_lines(root, expanded, focus)
+                if not visible:
+                    return None
 
-        start_index = navigation.visible_index(visible, cursor_node)
-        header = _nav_header(focus, pick)
-        args = _single_process_args(
-            header, pick, shell_pid, md_path, start_index
-        )
-        payload = "\n".join(lines) + "\n"
-        try:
-            completed = subprocess.run(
-                args, input=payload, text=True, stdout=subprocess.PIPE
+            start_index = navigation.visible_index(visible, cursor_node)
+            header = _nav_header(focus, pick)
+            args = _single_process_args(
+                header, pick, port, token, start_index
             )
-        except OSError as exc:
-            raise FzfError("无法启动 fzf：{0}".format(exc))
-
-        result = _read_result(result_path)
-        if result is None:
-            if completed.returncode in (0, 1, 130):
-                return None
-            raise FzfError("fzf 异常退出（代码 {0}）".format(completed.returncode))
-
-        action = result.get("action")
-        if action == "quit":
-            return None
-        if action == "pick":
-            return result.get("command")
-        if action == "read":
-            node = navigation.find_node(root, str(result.get("node") or ""))
-            if node is not None:
-                _render(console, node)
-            continue
-        if action == "search":
-            current = navigation.find_node(root, str(result.get("node") or ""))
-            found = _search(root, current)
-            if found is not None:
-                expanded = set()
-                focus = found.parent if found.parent is not None else root
-                if focus.kind == "root":
-                    focus = root
-                state.save_state(
-                    path, root, expanded, found.id, md_hash, focus
+            payload = "\n".join(lines) + "\n"
+            try:
+                completed = subprocess.run(
+                    args, input=payload, text=True, stdout=subprocess.PIPE
                 )
+            except OSError as exc:
+                raise FzfError("无法启动 fzf：{0}".format(exc))
+
+            result = _read_result(result_path)
+            if result is None:
+                if completed.returncode in (0, 1, 130):
+                    return None
+                raise FzfError(
+                    "fzf 异常退出（代码 {0}）".format(completed.returncode)
+                )
+
+            action = result.get("action")
+            if action == "quit":
+                return None
+            if action == "pick":
+                return result.get("command")
+            if action == "read":
+                node = navigation.find_node(root, str(result.get("node") or ""))
+                if node is not None:
+                    _render(console, node)
+                continue
+            if action == "search":
+                current = navigation.find_node(root, str(result.get("node") or ""))
+                found = _search(root, current)
+                if found is not None:
+                    expanded = set()
+                    focus = found.parent if found.parent is not None else root
+                    if focus.kind == "root":
+                        focus = root
+                    state.save_state(
+                        path, root, expanded, found.id, md_hash, focus
+                    )
+                continue
+            # Unknown payload: return to the loop with the current saved state.
             continue
-        # Unknown payload: return to the loop with the current saved state.
-        continue
+    finally:
+        _stop_helper(helper_proc)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -737,6 +954,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help=argparse.SUPPRESS,
     )
     parser.add_argument("--node", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--port", type=int, default=0, help=argparse.SUPPRESS)
+    parser.add_argument("--token", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--md-hash", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--parent-pid", type=int, default=0, help=argparse.SUPPRESS)
     return parser
 
 
@@ -762,28 +984,34 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print("没有找到浏览状态：{0}".format(state.state_path(shell_pid)))
         return 0
 
+    if args.serve:
+        return _serve_helper(args, md_path)
+
     try:
         text = md_path.read_text(encoding="utf-8")
     except OSError as exc:
         print("无法读取帮助文件 {0}：{1}".format(md_path, exc), file=sys.stderr)
         return 1
 
-    root = parse_markdown(text)
+    md_hash = hashlib.sha1(text.encode("utf-8")).hexdigest()
+    root = _load_tree(md_path, text, md_hash)
     if not root.children:
         print("帮助文件没有可导航的 ## / ### 标题：{0}".format(md_path), file=sys.stderr)
         return 1
 
-    md_hash = hashlib.sha1(text.encode("utf-8")).hexdigest()
-
     if args.fzf_action:
-        return _handle_fzf_action(
-            root,
-            md_hash,
-            shell_pid,
-            args.pick,
-            args.fzf_action,
-            args.node,
+        sys.stdout.write(
+            _handle_fzf_action(
+                root,
+                md_hash,
+                shell_pid,
+                args.pick,
+                args.fzf_action,
+                args.node,
+            )
+            + "\n"
         )
+        return 0
 
     # Import Rich here, not at module import time: helper mode never needs it.
     from rich.console import Console

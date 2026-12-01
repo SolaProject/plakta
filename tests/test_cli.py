@@ -201,6 +201,13 @@ class NavigationLoopTests(unittest.TestCase):
 
 
 class MainOutputTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        env = patch.dict(os.environ, {"XDG_CACHE_HOME": self.tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_pick_writes_only_command_to_stdout(self):
         md = Path(__file__).resolve().parent.parent / "help.md"
         out, err = io.StringIO(), io.StringIO()
