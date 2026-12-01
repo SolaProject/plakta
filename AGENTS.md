@@ -67,9 +67,10 @@ Navigation is a focused drill-down, not a permanently expanded tree:
 
 - Initial view: only top-level categories, all collapsed.
 - Enter on a container: focus it and show only its direct children, collapsed.
-- Enter on a command entry: pick it in `--pick`; otherwise show a Ctrl+G hint.
+- Enter on a command entry: pick it in `--pick`; in browse mode show its full content in Rich.
 - Right: expand inline in the current focused view; cursor stays.
 - Left: collapse; if it cannot collapse, return to the parent focus.
+- Backspace in navigation: always return to the parent focus. In search mode it deletes a query character.
 - Ctrl+R: root, fully collapsed.
 - Ctrl+S: case-insensitive fuzzy search over all nodes; Enter locates the node.
 - Ctrl+O: read current node in Rich.

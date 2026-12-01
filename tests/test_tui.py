@@ -95,6 +95,34 @@ class TuiLogicTests(unittest.TestCase):
         command = self.app._enter()  # first entry
         self.assertEqual(command, "echo one")
 
+    def test_browse_command_enter_reads_full_text(self):
+        app = Tui(
+            self.root,
+            state.state_path("123"),
+            "hash",
+            pick=False,
+            on_read=lambda node: None,
+        )
+        app._enter()  # focus A
+        app._enter()  # focus S, cursor command entry
+        entry = app._cursor_node()
+        with patch.object(app, "_read_node") as read:
+            self.assertIsNone(app._enter())
+        read.assert_called_once_with(entry)
+
+    def test_backspace_returns_to_parent_focus(self):
+        self.app._enter()  # focus A
+        self.app._handle_nav("\x7f")
+        self.assertIs(self.app.focus, self.root)
+        self.assertEqual(self.app.cursor_id, self.root.children[0].id)
+
+    def test_backspace_in_search_edits_query(self):
+        self.app._start_search()
+        self.app.query = "abc"
+        self.app._handle_search("\x7f")
+        self.assertEqual(self.app.query, "ab")
+        self.assertEqual(self.app.mode, "search")
+
     def test_pick_non_command_entry_sets_notice(self):
         self.app._enter()  # focus A
         self.app._enter()  # focus S

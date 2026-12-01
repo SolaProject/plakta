@@ -19,7 +19,7 @@ from typing import Callable, List, Optional, Tuple
 from . import navigation, search, state
 from .parser import Node
 
-HEADER = "Enter 进入/阅读  ←/→ 折叠/展开  Ctrl+O 全文  Ctrl+S 搜索  Ctrl+R 根  Esc 退出"
+HEADER = "Enter 进入/阅读  ←/→ 折叠/展开  Backspace 上级  Ctrl+O 全文  Ctrl+S 搜索  Ctrl+R 根  Esc 退出"
 SEARCH_HEADER = "Enter 定位  ↑/↓ 选择  Backspace 删除  Ctrl+U 清空  Esc 返回"
 
 
@@ -326,6 +326,8 @@ class Tui:
             self._left()
         elif key == curses.KEY_RIGHT:
             self._right()
+        elif key in (curses.KEY_BACKSPACE, "\b", "\x7f"):
+            self._back()
         elif self._is_enter(key):
             return self._enter()
         elif key == "\x1b":
@@ -410,9 +412,9 @@ class Tui:
                     self._save()
                     return node.command
                 self.notice = "该条目没有可插入命令"
-            elif node.command:
-                self.notice = "命令条目：按 Ctrl+G 插入，Ctrl+O 阅读"
             else:
+                # Browse mode: Enter shows the full content for every entry,
+                # including command entries.  Ctrl+G is still the insert path.
                 self._read_node(node)
         elif self.pick:
             self.notice = "该节点没有可插入命令；Ctrl+O 阅读"
@@ -444,6 +446,18 @@ class Tui:
                     if self.focus.kind == "root"
                     else self.focus.title
                 )
+        self._save()
+
+    def _back(self) -> None:
+        if self.focus.kind == "root":
+            self.notice = "已在根目录"
+            return
+        old_focus = self.focus
+        self.focus = navigation.focus_parent(self.focus, self.root)
+        self.cursor_id = old_focus.id
+        self.notice = "已返回：{0}".format(
+            "根目录" if self.focus.kind == "root" else self.focus.title
+        )
         self._save()
 
     def _root(self) -> None:
