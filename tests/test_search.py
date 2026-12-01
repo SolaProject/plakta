@@ -29,6 +29,7 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(len(fields), 3)
         self.assertIn("分类", fields[1])
         self.assertIn("只有正文才有的关键词", fields[2])
+        self.assertNotIn("<!--", fields[2])
 
     def test_hidden_text_has_no_newlines_or_tabs(self):
         for _node, line in self.entries:
@@ -36,6 +37,7 @@ class SearchTests(unittest.TestCase):
             self.assertEqual(len(fields), 3)
             self.assertNotIn("\n", fields[2])
             self.assertNotIn("\t", fields[2])
+            self.assertNotIn("<!--", fields[2])
 
     def test_entry_index(self):
         node = self.root.children[0].children[0].children[0].children[1]
