@@ -59,17 +59,17 @@ class TuiLogicTests(unittest.TestCase):
         self.app.expanded.add(category.id)
         self.assertEqual(self.app._node_icon(category), "▼")
         self.assertEqual(self.app._node_icon(command_entry), "$")
-        self.assertEqual(self.app._node_icon(info_entry), "⬥")
+        self.assertEqual(self.app._node_icon(info_entry), "⬩")
 
         empty_group_root = parse_markdown(CONFIG)
         empty_group = empty_group_root.children[0].children[0].children[0]
-        self.assertEqual(self.app._node_icon(empty_group), "⬥")
+        self.assertEqual(self.app._node_icon(empty_group), "⬩")
 
         group_root = parse_markdown(
             "## A\n\n### S\n\n**G**\n\n- x：`echo x` <!-- cmd -->\n"
         )
         group = group_root.children[0].children[0].children[0]
-        self.assertEqual(self.app._node_icon(group), "⬥")
+        self.assertEqual(self.app._node_icon(group), "⬩")
 
     def test_enter_focuses_category(self):
         self.app._enter()
