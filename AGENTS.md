@@ -96,7 +96,7 @@ expanding the focus itself pollutes state.
   flush pending escape bytes so they do not leak into the TUI.
 - Search is pure Python fuzzy matching; no external fuzzy finder.
 - Selected-row styling: fill the full row with xterm palette 236 (exact `#303030`), draw a `▍` gutter in palette 172 (nearest 256-color to `#d79921`), and keep all content text default foreground. Do not reintroduce per-type colors (category/command/group). Terminals without 256 colors fall back to reverse video.
-- Icons: `▶` expandable/collapsed, `▼` expandable/expanded, `●` non-command item, `$` insertable command. Bold group labels always use `●` even when they contain entries; empty containers also use `●`.
+- Icons: `▶` expandable/collapsed, `▼` expandable/expanded, `◾` non-command item, `$` insertable command. Bold group labels always use `◾` even when they contain entries; empty containers also use `◾`.
 
 ## Rendering gotchas
 
