@@ -1,8 +1,9 @@
 """Full-content search support.
 
 Search is not limited to expanded nodes: every node is offered with a breadcrumb
-for context, and the node's full Markdown body is included as a hidden search
-field so fzf can match text that is not in the title.
+for context, and the node's own Markdown body is appended to the visible fzf
+line.  Container nodes use `own_content` (excluding descendants), so searching
+for a leaf does not also match every ancestor.
 """
 
 from __future__ import annotations
@@ -24,16 +25,19 @@ def _one_line(value: str) -> str:
 def search_entries(root: Node) -> List[Tuple[Node, str]]:
     """Return (node, fzf line) pairs.
 
-    Each line has three tab-separated fields:
-      id, visible breadcrumb, hidden full text
-    fzf is configured with --with-nth=2 and --nth=2,3.
+    Each line has two tab-separated fields:
+      id, breadcrumb + searchable body
+    fzf is configured with --with-nth=2 and --nth=2, so the id stays hidden
+    while the body remains searchable (fzf's --nth cannot reach a field hidden
+    by --with-nth).
     """
     entries: List[Tuple[Node, str]] = []
     for node in all_nodes(root):
         visible = node.breadcrumb
-        body = _CMD_MARKER_RE.sub(" ", node.content)
-        hidden = _one_line(node.title + " " + body)
-        line = SEP.join((node.id, visible, hidden))
+        body = _one_line(_CMD_MARKER_RE.sub(" ", node.own_content))
+        if body and body not in visible:
+            visible = "{0}  —  {1}".format(visible, body)
+        line = SEP.join((node.id, visible))
         entries.append((node, line))
     return entries
 

@@ -37,6 +37,7 @@ class Node:
     start: int = 0
     end: int = 0
     content: str = ""
+    own_content: str = ""
 
     def add_child(self, child: "Node") -> "Node":
         child.parent = self
@@ -177,6 +178,20 @@ def _assign_ranges(root: Node, lines: List[str]) -> None:
                     child.end = parent_end
             child.content = "\n".join(lines[child.start : child.end]).strip()
             visit(child, child.end)
+            # Content owned by this node rather than a descendant.  Search uses
+            # this so a leaf match does not also match every ancestor.  Compute
+            # after the recursive call, when grandchildren have their ranges.
+            covered = set()
+            for grandchild in child.children:
+                covered.update(range(grandchild.start, grandchild.end))
+            own_lines = [
+                line
+                for line_number, line in enumerate(
+                    lines[child.start : child.end], start=child.start
+                )
+                if line_number not in covered
+            ]
+            child.own_content = "\n".join(own_lines).strip()
 
     root.start = 0
     root.end = len(lines)

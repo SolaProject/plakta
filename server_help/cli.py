@@ -66,7 +66,6 @@ def _fzf(
     header: str,
     prompt: str,
     start_index: int = 0,
-    nth: str = "2",
     expect_keys: Optional[Sequence[str]] = None,
 ) -> Tuple[Optional[str], Optional[str]]:
     """Run fzf.  Return (key, selected_line), or (None, None) on cancel."""
@@ -82,7 +81,6 @@ def _fzf(
         "--ansi",
         "--delimiter=\\t",
         "--with-nth=2",
-        "--nth={0}".format(nth),
         "--header={0}".format(header),
         "--header-first",
         "--prompt={0}".format(prompt),
@@ -154,7 +152,6 @@ def _search(
         header="搜索全部帮助内容 · Enter 定位 · Esc 返回",
         prompt="搜索> ",
         start_index=start,
-        nth="2,3",
         expect_keys=None,
     )
     return _node_from_line(root, selected)
