@@ -134,6 +134,53 @@ class NavigationLoopTests(unittest.TestCase):
         self.assertEqual(data["cursor"], section.id)
         self.assertEqual(data["expanded"], [])
 
+    def test_left_with_zero_match_query_does_not_exit(self):
+        category = self.root.children[0]
+        responses = [
+            ("left", None),
+            ("esc", line_for(category)),
+        ]
+        with patch("server_help.cli._fzf", side_effect=lambda *a, **k: responses.pop(0)):
+            result = cli._run_navigation(
+                self.root, "hash", "test-pid", self.console, pick=False
+            )
+        self.assertIsNone(result)
+        from server_help import state
+
+        self.assertTrue(state.state_path("test-pid").exists())
+
+    def test_enter_with_zero_match_is_ignored(self):
+        category = self.root.children[0]
+        responses = [
+            ("", None),
+            ("esc", line_for(category)),
+        ]
+        with patch("server_help.cli._fzf", side_effect=lambda *a, **k: responses.pop(0)):
+            result = cli._run_navigation(
+                self.root, "hash", "test-pid", self.console, pick=False
+            )
+        self.assertIsNone(result)
+
+    def test_pick_config_group_does_not_open_page(self):
+        root = parse_markdown(
+            "## A\n\n### S\n\n**Config**\n\n```conf\nkey value\n```\n"
+        )
+        category = root.children[0]
+        section = category.children[0]
+        config = section.children[0]
+        responses = [
+            ("", line_for(category)),
+            ("", line_for(section)),
+            ("", line_for(config)),
+            ("esc", line_for(config)),
+        ]
+        with patch("server_help.cli._fzf", side_effect=lambda *a, **k: responses.pop(0)):
+            with patch("server_help.cli._render") as render:
+                cli._run_navigation(
+                    root, "hash", "test-pid", self.console, pick=True
+                )
+        render.assert_not_called()
+
     def test_esc_saves_highlighted_cursor(self):
         section = self.root.children[0].children[0]
         with patch("server_help.cli._fzf", return_value=("esc", line_for(section))):

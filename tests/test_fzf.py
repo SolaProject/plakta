@@ -25,6 +25,27 @@ class FzfWrapperTests(unittest.TestCase):
         self.assertIn("--expect=right,left", args)
         self.assertIn("--bind=start:pos(2)", args)
         self.assertIn("--sync", args)
+        self.assertIn("--ignore-case", args)
+
+    def test_left_right_sentinels(self):
+        left, _args = self._run(
+            "\n__LEFT__\nn1\tone\n", expect_keys=["ctrl-r"]
+        )
+        self.assertEqual(left, ("left", "n1\tone"))
+        right, _args = self._run(
+            "\n__RIGHT__\nn2\ttwo\n", expect_keys=["ctrl-r"]
+        )
+        self.assertEqual(right, ("right", "n2\ttwo"))
+
+    def test_left_with_zero_matches_is_not_cancel(self):
+        result, _args = self._run(
+            "\n__LEFT__\n", returncode=1, expect_keys=["ctrl-r"]
+        )
+        self.assertEqual(result, ("left", None))
+
+    def test_enter_with_zero_matches_is_no_selection(self):
+        result, _args = self._run("\n", returncode=1, expect_keys=["ctrl-r"])
+        self.assertEqual(result, ("", None))
 
     def test_enter_output_has_empty_key(self):
         result, _args = self._run("\nn1\tone\n", expect_keys=["right"])
@@ -34,6 +55,7 @@ class FzfWrapperTests(unittest.TestCase):
         result, args = self._run("n1\tone\n", expect_keys=None)
         self.assertEqual(result, (None, "n1\tone"))
         self.assertFalse(any(arg.startswith("--expect=") for arg in args))
+        self.assertFalse(any("__LEFT__" in arg for arg in args))
 
     def test_cancel_returns_none(self):
         result, _args = self._run("", returncode=130)

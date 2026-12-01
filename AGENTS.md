@@ -84,23 +84,35 @@ Rich output and must be stripped before rendering/searching.
 - Python owns the tree and relaunches fzf after each action. Do not introduce a fzf `reload` state machine for v1.
 - Lines are `id<TAB>display`; fzf uses `--with-nth=2` so the ID is hidden and the display field is searchable.
 - Do **not** add `--nth=2`: after `--with-nth`, `--nth` indexes the transformed line and breaks matching.
-- Navigation keys are collected with `--expect=left,right,ctrl-o,ctrl-s,ctrl-r,esc`.
-- `esc` is an expected key so fzf returns the highlighted item; without it, abort loses the cursor position needed for state restore.
+- `--expect` covers `ctrl-o,ctrl-s,ctrl-r,esc`; `esc` is expected so fzf returns the highlighted item and state can be saved.
+- Left/right are bound to `print(__LEFT__)+accept` / `print(__RIGHT__)+accept`. Do not rely on `--expect=left,right` while a query is active; fzf may keep the key for query cursor movement or accept an empty result.
+- fzf exits with code 1 when left/right is accepted while the query has zero matches. Parse the sentinel payload before treating return code 1 as cancel; otherwise pressing left during a no-match search quits the app.
+- Search is forced case-insensitive with `--ignore-case`.
+- Enter with a zero-match query has no selection and must be a no-op, not a quit. Only a truly empty fzf output (abort) exits.
 - Keys: Enter on category/section/group = focus that node and show only its direct children (cursor moves to the first child); Enter on command entry = pick in `--pick`, otherwise show a Ctrl+G hint; Right = expand inline only; Left = collapse else return to the parent focus; Ctrl+O = read; Ctrl+S = search; Ctrl+R = root; Esc = quit.
 - `navigation.visible_nodes(root, expanded, focus)` restricts the list to `focus.children`. Enter changes focus, not the expanded set; clear `expanded` when entering so a new focused view starts collapsed.
 - Cursor positioning needs `--sync` and fzf's `pos(N)` is **1-based**: pass `visible_index + 1` via `start:pos(...)`. Without `--sync`, positioning is unreliable and Enter/Right appear identical.
-- Use `--height=95%`: at 100% fzf takes the alternate screen, so every relaunch flashes back to the original terminal. Inline height redraws in place.
+- Use `--height=95%`: at 100% fzf takes the alternate screen, so every relaunch flashes back to the original terminal. Inline height avoids the alternate-screen switch, but relaunching still redraws the list once. Eliminating that redraw entirely needs a single-process fzf reload that preserves the cursor (fzf 0.44 on Ubuntu lacks `--id-nth`), which is not implemented.
 - Groups are always expanded; only categories and sections have collapse state.
 - The header always shows the current focus breadcrumb (`位置: ...`) so a drilled-in view is understandable.
 - Restore the terminal on Esc/Ctrl+C and fzf failure. Treat fzf exit 1/130 as cancel.
 - Ctrl+S is terminal XOFF outside raw mode; fzf owns it while the UI is open, and the app does not bind it elsewhere.
 - Body text must not be the fzf preview/reading surface.
 
-## Rendering gotcha
+## Rendering gotchas
 
 `renderer.clean_markdown` must not use `\s` around the marker regex: it eats
 the newline after each list item and merges the entire list into one paragraph.
 Use `[ \t]*` only.
+
+`renderer.wait_for_enter` must read a single raw byte and restore termios,
+because Enter-only `input()` makes arrow/Esc look unresponsive and lets only
+Ctrl+C escape. Flush pending escape bytes so they do not leak into the next fzf
+process.
+
+In `--pick`, containers with no child entries (for example a config-only group)
+are not insertable and must show a notice instead of opening a reading page;
+Ctrl+O is the explicit way to read them.
 
 ## State
 

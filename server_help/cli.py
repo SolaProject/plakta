@@ -22,7 +22,9 @@ from rich.console import Console
 from . import navigation, renderer, search, state
 from .parser import Node, parse_markdown
 
-NAV_KEYS = ["left", "right", "ctrl-o", "ctrl-s", "ctrl-r", "esc"]
+NAV_KEYS = ["ctrl-o", "ctrl-s", "ctrl-r", "esc"]
+LEFT_MARK = "__LEFT__"
+RIGHT_MARK = "__RIGHT__"
 
 HEADER = (
     "Enter 进入/阅读 · ←/→ 折叠/展开 · Ctrl+O 全文 · "
@@ -83,6 +85,7 @@ def _fzf(
         "--no-multi",
         "--ansi",
         "--sync",
+        "--ignore-case",
         "--delimiter=\\t",
         "--with-nth=2",
         "--header={0}".format(header),
@@ -97,6 +100,11 @@ def _fzf(
     ]
     if expect_keys:
         args.append("--expect={0}".format(",".join(expect_keys)))
+        # --expect alone is unreliable for left/right while a query is being
+        # edited: fzf may keep the key for query cursor movement.  Force the
+        # key to complete fzf with a sentinel line plus the current item.
+        args.append("--bind=left:print({0})+accept".format(LEFT_MARK))
+        args.append("--bind=right:print({0})+accept".format(RIGHT_MARK))
 
     payload = "\n".join(lines)
     if payload:
@@ -112,18 +120,27 @@ def _fzf(
     except OSError as exc:
         raise FzfError("无法启动 fzf：{0}".format(exc))
 
-    if completed.returncode in (1, 130):
-        return None, None
-    if completed.returncode != 0:
+    if completed.returncode not in (0, 1, 130):
         raise FzfError("fzf 异常退出（代码 {0}）".format(completed.returncode))
 
     output = completed.stdout.splitlines()
+    if not output:
+        # Real abort (Esc/Ctrl+C) produces no payload.  fzf exit code 1 with a
+        # sentinel payload is a left/right press with a zero-match query and
+        # must NOT be mistaken for a cancel.
+        return None, None
+
     if expect_keys:
-        key = output[0].strip() if output else ""
-        selected = output[1] if len(output) > 1 else None
+        key = output[0].strip()
+        rest = output[1:]
+        if rest and rest[0].strip() in (LEFT_MARK, RIGHT_MARK):
+            key = "left" if rest[0].strip() == LEFT_MARK else "right"
+            selected = rest[1] if len(rest) > 1 else None
+        else:
+            selected = rest[0] if rest else None
     else:
         key = None
-        selected = output[0] if output else None
+        selected = output[0]
     return key, selected
 
 
@@ -211,17 +228,33 @@ def _run_navigation(
             _save(path, root, expanded, cursor_node.id if cursor_node else None, md_hash, focus)
             return None
 
-        node = _node_from_line(root, selected) or cursor_node
-        if node is None:
-            return None
-
-        notice = ""
-
         if key == "esc":
             # Without making Esc an expected key, fzf would abort and we would
             # lose the item currently highlighted.  Save it for next launch.
-            _save(path, root, expanded, node.id, md_hash, focus)
+            esc_node = _node_from_line(root, selected) or cursor_node
+            _save(
+                path,
+                root,
+                expanded,
+                esc_node.id if esc_node else None,
+                md_hash,
+                focus,
+            )
             return None
+
+        # Enter on a zero-match query produces an empty key and no selection.
+        # Left/right still carry a sentinel and should operate on the cursor.
+        if selected is None and key not in ("left", "right", "ctrl-r", "ctrl-s"):
+            notice = ""
+            _save(path, root, expanded, cursor_node.id if cursor_node else None, md_hash, focus)
+            continue
+
+        node = _node_from_line(root, selected) or cursor_node
+        if node is None:
+            _save(path, root, expanded, cursor_node.id if cursor_node else None, md_hash, focus)
+            return None
+
+        notice = ""
 
         if key == "":  # Enter
             if node.kind in ("category", "section", "group") and node.children:
@@ -244,6 +277,12 @@ def _run_navigation(
                     notice = "命令条目：按 Ctrl+G 插入，Ctrl+O 阅读"
                 else:
                     _render(console, node)
+                cursor_node = node
+            elif pick:
+                # Pick mode selects commands only.  A container with no child
+                # entries (e.g. a config-only group) must not trap the user in
+                # a reading page.
+                notice = "该节点没有可插入命令；Ctrl+O 阅读"
                 cursor_node = node
             else:
                 _render(console, node)
