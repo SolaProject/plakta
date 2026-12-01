@@ -39,6 +39,7 @@ Keep parsing, navigation, rendering, and state responsibilities separate.
 - Long bodies are printed by Rich into the normal terminal, outside fzf, so native mouse selection/copy works.
 - `--pick` writes **only** the selected command to stdout. All UI/diagnostics go to stderr; never execute the command or append it as if submitted.
 - Cancellation must leave the existing Readline buffer untouched.
+- A normal `help` process cannot modify the parent shell's Readline buffer. Command insertion is only supported through Ctrl+G / `--pick`; do not pretend otherwise.
 - Inline code is not automatically executable; only marked entries produce commands.
 
 ## Markdown conventions and command marking
@@ -79,7 +80,9 @@ Rich output and must be stripped before rendering/searching.
 - Do **not** add `--nth=2`: after `--with-nth`, `--nth` indexes the transformed line and breaks matching.
 - Navigation keys are collected with `--expect=left,right,ctrl-o,ctrl-s,ctrl-r,esc`.
 - `esc` is an expected key so fzf returns the highlighted item; without it, abort loses the cursor position needed for state restore.
-- Keys: Enter = enter category/section or pick/read; Right = expand only; Left = collapse else parent; Ctrl+O = read; Ctrl+S = search; Ctrl+R = root; Esc = quit.
+- Keys: Enter on category/section/group = expand and move to the first child; Enter on command entry = pick in `--pick`, otherwise show a Ctrl+G hint; Right = expand only; Left = collapse else parent; Ctrl+O = read; Ctrl+S = search; Ctrl+R = root; Esc = quit.
+- Cursor positioning needs `--sync` and fzf's `pos(N)` is **1-based**: pass `visible_index + 1` via `start:pos(...)`. Without `--sync`, positioning is unreliable and Enter/Right appear identical.
+- Use `--height=95%`: at 100% fzf takes the alternate screen, so every relaunch flashes back to the original terminal. Inline height redraws in place.
 - Groups are always expanded; only categories and sections have collapse state.
 - Restore the terminal on Esc/Ctrl+C and fzf failure. Treat fzf exit 1/130 as cancel.
 - Ctrl+S is terminal XOFF outside raw mode; fzf owns it while the UI is open, and the app does not bind it elsewhere.

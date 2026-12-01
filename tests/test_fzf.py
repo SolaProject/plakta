@@ -23,7 +23,8 @@ class FzfWrapperTests(unittest.TestCase):
         result, args = self._run("right\nn2\ttwo\n", expect_keys=["right", "left"])
         self.assertEqual(result, ("right", "n2\ttwo"))
         self.assertIn("--expect=right,left", args)
-        self.assertIn("--bind=start:pos(1)", args)
+        self.assertIn("--bind=start:pos(2)", args)
+        self.assertIn("--sync", args)
 
     def test_enter_output_has_empty_key(self):
         result, _args = self._run("\nn1\tone\n", expect_keys=["right"])

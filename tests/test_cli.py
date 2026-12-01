@@ -82,6 +82,31 @@ class NavigationLoopTests(unittest.TestCase):
         self.assertIsNone(result)
         self.assertTrue(any("没有可插入命令" in header for header in calls))
 
+    def test_browse_does_not_open_command_detail_page(self):
+        category = self.root.children[0]
+        section = category.children[0]
+        command_entry = section.children[0]
+        headers = []
+        responses = [
+            ("", line_for(category)),
+            ("", line_for(section)),
+            ("", line_for(command_entry)),
+            ("esc", line_for(command_entry)),
+        ]
+
+        def fake_fzf(*args, **kwargs):
+            if "header" in kwargs:
+                headers.append(kwargs["header"])
+            return responses.pop(0)
+
+        with patch("server_help.cli._fzf", side_effect=fake_fzf):
+            with patch("server_help.cli._render") as render:
+                cli._run_navigation(
+                    self.root, "hash", "test-pid", self.console, pick=False
+                )
+        render.assert_not_called()
+        self.assertTrue(any("Ctrl+G" in header for header in headers))
+
     def test_browse_esc_returns_none(self):
         with patch("server_help.cli._fzf", return_value=(None, None)):
             result = cli._run_navigation(

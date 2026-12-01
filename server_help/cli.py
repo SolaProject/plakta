@@ -74,11 +74,15 @@ def _fzf(
 
     args = [
         "fzf",
-        "--height=100%",
+        # 100% makes fzf use the alternate screen; every relaunch then flashes
+        # back to the original terminal.  A slightly smaller inline window
+        # redraws in place instead.
+        "--height=95%",
         "--layout=reverse",
         "--cycle",
         "--no-multi",
         "--ansi",
+        "--sync",
         "--delimiter=\\t",
         "--with-nth=2",
         "--header={0}".format(header),
@@ -87,7 +91,9 @@ def _fzf(
         "--pointer=▶",
         "--info=inline",
         "--tiebreak=index",
-        "--bind=start:pos({0})".format(max(0, start_index)),
+        # fzf's pos() is 1-based.  With --sync the start event positions the
+        # cursor after the candidate list has been loaded.
+        "--bind=start:pos({0})".format(max(0, start_index) + 1),
     ]
     if expect_keys:
         args.append("--expect={0}".format(",".join(expect_keys)))
@@ -213,11 +219,20 @@ def _run_navigation(
             if node.kind in ("category", "section", "group") and node.children:
                 navigation.expand(node, expanded)
                 cursor_node = node.children[0]
-            elif node.kind == "entry" and pick:
-                if node.command:
-                    _save(path, root, expanded, node.id, md_hash)
-                    return node.command
-                notice = "该条目没有可插入命令"
+            elif node.kind == "entry":
+                if pick:
+                    if node.command:
+                        _save(path, root, expanded, node.id, md_hash)
+                        return node.command
+                    notice = "该条目没有可插入命令"
+                elif node.command:
+                    # A normal `help` process cannot modify the parent shell's
+                    # Readline buffer.  Do not open a pointless detail page;
+                    # point the user at the Ctrl+G picker instead.
+                    notice = "命令条目：按 Ctrl+G 插入，Ctrl+O 阅读"
+                else:
+                    _render(console, node)
+                cursor_node = node
             else:
                 _render(console, node)
                 cursor_node = node
