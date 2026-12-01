@@ -198,15 +198,15 @@ class Tui:
     def _node_icon(self, node: Node) -> str:
         if node.kind in ("category", "section"):
             if not node.children:
-                return "◾"
+                return "▪"
             return "▼" if node.id in self.expanded else "▶"
         if node.kind == "group":
             # Bold group labels are non-command items, even though their
             # entries are nested below them.
-            return "◾"
+            return "▪"
         if node.kind == "entry" and node.command:
             return "$"
-        return "◾"
+        return "▪"
 
     def _visible(self) -> List[Tuple[Node, int]]:
         return navigation.visible_nodes(self.root, self.expanded, self.focus)
