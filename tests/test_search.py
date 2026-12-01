@@ -1,7 +1,7 @@
 import unittest
 
-from server_help import search
-from server_help.parser import parse_markdown
+import help as search
+from help import parse_markdown
 
 SAMPLE = """## 服务器维护
 

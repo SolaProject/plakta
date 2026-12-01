@@ -1,35 +1,32 @@
 # AGENTS.md
 
 `helpme` is a lightweight, SSH-friendly interactive help browser for a Linux
-server. It uses a single Markdown file, an in-memory curses TUI for navigation,
-and Rich for reading. `help --pick` is called from a Bash Readline widget and
-must only insert the chosen command into the shell input buffer.
+server. It is a **single-file** Python program (`help.py`) with PEP 723 inline
+dependencies, run through `uv run --script`. It uses a single Markdown file, an
+in-memory curses TUI for navigation, and Rich for reading. `help --pick` is
+called from a Bash Readline widget and must only insert the chosen command into
+the shell input buffer.
 
 ## Target environment
 
-- Runtime: Ubuntu 24.04 (Python 3.12, Bash 5), used over SSH/tmux.
+- Runtime: Ubuntu 24.04 (Python 3.12 via uv, Bash 5), used over SSH/tmux.
 - The dev machine is macOS; do not depend on Homebrew paths or macOS-only behavior.
 - Program itself must not require root.
-- Runtime deps: `rich`, `markdown-it-py` only. No fzf, questionary, Textual, database, web server, or background daemon.
-- Production install: `/opt/server-help/.venv` with `requirements.txt`.
+- Runtime deps are declared inline: `rich`, `markdown-it-py`. No fzf, questionary, Textual, database, web server, or background daemon.
+- No venv or requirements.txt is needed in production; uv manages the script environment.
 
 ## Layout
 
 ```text
-help.py                 # thin entrypoint
+help.py                 # single-file program + PEP 723 metadata
 help.md                 # ONLY content source
-requirements.txt
-server_help/
-  cli.py                # argparse, read once, cache, --pick stdout
-  tui.py                # curses navigation/search/key handling
-  parser.py             # markdown-it-py AST -> content tree
-  navigation.py         # visible nodes, focus, expand/collapse
-  search.py             # case-insensitive fuzzy search over own_content
-  renderer.py           # Rich reading view outside curses
-  state.py              # per-shell-session state
 shell/help.bash         # help function + Ctrl+G Readline widget
 tests/                  # stdlib unittest suite
 ```
+
+`help.py` contains the parser, navigation, fuzzy search, state, Rich renderer,
+curses TUI, cache, and CLI. Keep it a single file; do not reintroduce a Python
+package or per-key external helper.
 
 ## Non-negotiable behaviors
 
@@ -75,14 +72,14 @@ Navigation is a focused drill-down, not a permanently expanded tree:
 - Ctrl+S: case-insensitive fuzzy search over all nodes; Enter locates the node.
 - Ctrl+O: read current node in Rich.
 
-`navigation.visible_nodes(root, expanded, focus)` restricts the list to
-`focus.children`. Clear `expanded` when entering a new focus. Use
-`reveal_under(node, focus, expanded)`, not `reveal()`, when restoring a cursor:
-expanding the focus itself pollutes state.
+`visible_nodes(root, expanded, focus)` restricts the list to `focus.children`.
+Clear `expanded` when entering a new focus. Use `reveal_under(node, focus,
+expanded)`, not `reveal()`, when restoring a cursor: expanding the focus itself
+pollutes state.
 
 ## curses TUI details
 
-- `tui.py` owns the whole navigation loop. Do not add a fzf process or an
+- The TUI owns the whole navigation loop. Do not add a fzf process or an
   external per-key helper.
 - Use `curses.raw()` and handle Ctrl+C as key `\x03`; this also makes Ctrl+S
   work instead of being terminal XOFF.
@@ -93,16 +90,21 @@ expanding the focus itself pollutes state.
 - Reading a body: save state, `curses.endwin()`, call the Rich `on_read`
   callback, restore with `curses.reset_prog_mode()`, then redraw. Rich output
   must go to the normal terminal so native mouse copy works.
-- `renderer.wait_for_enter()` must read one raw byte and restore termios;
-  flush pending escape bytes so they do not leak into the TUI.
+- `wait_for_enter()` must read one raw byte and restore termios; flush pending
+  escape bytes so they do not leak into the TUI.
 - Search is pure Python fuzzy matching; no external fuzzy finder.
-- Selected-row styling: fill the full row with xterm palette 236 (exact `#303030`), draw a `▍` gutter in palette 172 (nearest 256-color to `#d79921`), and keep all content text default foreground. Do not reintroduce per-type colors (category/command/group). Terminals without 256 colors fall back to reverse video.
-- Icons: `▶` expandable/collapsed, `▼` expandable/expanded, `￭` non-command item, `$` insertable command. Bold group labels and empty containers use `￭`.
+- Selected-row styling: fill the full row with xterm palette 236 (exact
+  `#303030`), draw a `▍` gutter in palette 172 (nearest 256-color to
+  `#d79921`), and keep all content text default foreground. Do not reintroduce
+  per-type colors. Terminals without 256 colors fall back to reverse video.
+- Icons: `▶` expandable/collapsed, `▼` expandable/expanded, `￭` non-command
+  item, `$` insertable command. Bold group labels and empty containers use
+  `￭`.
 
 ## Rendering gotchas
 
-`renderer.clean_markdown` must not use `\s` around the marker regex: it eats
-the newline after each list item and merges the list. Use `[ \t]*` only.
+`clean_markdown()` must not use `\s` around the marker regex: it eats the
+newline after each list item and merges the list. Use `[ \t]*` only.
 
 In `--pick`, containers with no child entries (for example a config-only group)
 are not insertable and must show a notice instead of opening a reading page;
@@ -115,13 +117,13 @@ Ctrl+O is the explicit way to read them.
 - `STATE_VERSION` is 2 and persists `focus`, `expanded`, and `cursor`. Version
   1 files are ignored so upgrades start fully collapsed.
 - `default_expanded()` is empty; do not reintroduce auto-expanded categories.
-- Tree cache: `~/.cache/server-help/tree-v1-<sha1>.pickle`, keyed by the
+- Tree cache: `~/.cache/server-help/tree-v2-<sha1>.pickle`, keyed by the
   `help.md` hash. It stores the whole `Node` tree with pickle (local
   user-owned cache only). Corrupt/stale caches fall back to `parse_markdown`.
 - Bump `TREE_CACHE_VERSION` whenever the `Node` shape changes.
 - State writes are atomic and failures are ignored so a read-only home does not
   break the tool.
-- `help --reset` deletes only the current session's state.
+- `--reset` deletes only the current session's state.
 
 ## Bash widget trap
 
@@ -130,7 +132,7 @@ subshell, not the interactive shell. Capture it first:
 
 ```bash
 local pid=$BASHPID
-cmd=$(/opt/server-help/.venv/bin/python /opt/server-help/help.py --pick --shell-pid "$pid")
+cmd=$(uv run --script /opt/server-help/help.py --pick --shell-pid "$pid")
 READLINE_LINE="$cmd"
 READLINE_POINT=${#READLINE_LINE}
 ```
@@ -142,23 +144,24 @@ assignment, but that is not the target environment. Directly running
 
 `SERVER_HELP_HOME` is optional: if unset, `shell/help.bash` derives the repo
 root from `BASH_SOURCE`, so `source /path/to/helpme/shell/help.bash` works
-without installing to `/opt`. `bind` is registered only for interactive shells.
+without installing to `/opt`. `SERVER_HELP_UV` can override the uv executable.
+`bind` is registered only for interactive shells.
 
 ## Commands
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/python help.py                 # browse
-.venv/bin/python help.py --pick          # widget mode
-.venv/bin/python help.py --reset         # clear this session's state
-.venv/bin/python help.py --md other.md   # alternate content file
-.venv/bin/python -m unittest discover -s tests -v
+uv run --script help.py                  # browse
+uv run --script help.py --pick           # widget mode
+uv run --script help.py --reset          # clear this session's state
+uv run --script help.py --md other.md    # alternate content file
+uv run --with rich --with markdown-it-py python -m unittest discover -s tests -v
 ```
 
-`SERVER_HELP_MD` also overrides the content path. Tests are stdlib `unittest`
-and cover parser tree shape, marker extraction, focused navigation, fuzzy
-search, state recovery, cache behavior, TUI actions, and `--pick` stdout purity.
+`SERVER_HELP_MD` also overrides the content path. The shebang
+`#!/usr/bin/env -S uv run --script` allows `./help.py` when it is executable
+and uv is in PATH. Tests are stdlib `unittest` and cover parser tree shape,
+marker extraction, focused navigation, fuzzy search, state recovery, cache
+behavior, TUI actions, and `--pick` stdout purity.
 
 ## Initial content policy
 
@@ -169,8 +172,8 @@ fallback for bash-less containers, and an explicit destructive warning for
 
 ## Manual verification
 
-- `help` opens; only top-level categories show initially; Enter drills in,
-  Right expands inline, Left backs out.
+- `uv run --script help.py` opens; only top-level categories show initially;
+  Enter drills in, Right expands inline, Left/Backspace backs out.
 - The TUI redraws immediately on each key (in-process, no external process).
 - Search is case-insensitive and Enter locates the original node.
 - Reading exits to Rich, supports native mouse selection (Shift-drag in tmux),

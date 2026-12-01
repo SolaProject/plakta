@@ -1,6 +1,6 @@
 import unittest
 
-from server_help.parser import parse_markdown
+from help import parse_markdown
 
 
 SAMPLE = """# 标题

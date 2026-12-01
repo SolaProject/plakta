@@ -1,26 +1,29 @@
 # helpme
 
-轻量级 Linux 服务器终端交互式帮助工具。使用单个 Markdown 文件维护帮助内容，通过内置 curses TUI 浏览，通过 Rich 阅读正文。
+轻量级 Linux 服务器终端交互式帮助工具。单文件 Python 程序，使用 PEP 723 内联依赖，通过 `uv run --script` 运行。
 
-- 启动时读取一次 `help.md`，之后完全在内存中导航，不再重复读取或解析。
-- 无 fzf、无常驻后台、无数据库、无 Web 服务。
-- `help`：树形浏览、展开/折叠、模糊搜索、Rich 阅读。
+- 只需要 `help.py`、`help.md` 和可选的 `shell/help.bash`。
+- 不需要 venv、requirements.txt、fzf 或后台进程。
+- 启动时读取一次 `help.md`，之后完全在内存中导航。
+- `help`：curses 树形浏览、展开/折叠、模糊搜索、Rich 阅读。
 - `help --pick`：供 Bash Readline Widget 调用，只把选中命令写入输入行，**绝不自动执行**。
 - `help --reset`：清除当前 Shell 会话的浏览位置。
 
-## 安装（Ubuntu 24.04）
+## 安装 uv
 
 ```bash
-sudo apt update
-sudo apt install python3 python3-venv
+curl -LsSf https://astral.sh/uv/install.sh | sh
+# 或使用发行版/包管理器安装 uv
+```
 
+## 安装帮助工具（Ubuntu 24.04）
+
+```bash
 sudo mkdir -p /opt/server-help
 sudo chown "$USER":"$USER" /opt/server-help
-# 将本仓库文件放到 /opt/server-help
+# 将 help.py、help.md、shell/ 放到 /opt/server-help
 
-cd /opt/server-help
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+chmod +x /opt/server-help/help.py
 ```
 
 在 `~/.bashrc` 中加入：
@@ -29,19 +32,24 @@ python3 -m venv .venv
 source /opt/server-help/shell/help.bash
 ```
 
-重新登录或执行 `source ~/.bashrc` 后即可使用。`help` 是 Shell 函数，会覆盖 Bash 内置的 `help`；如需内置帮助可用 `builtin help`。
+重新登录或执行 `source ~/.bashrc`。`help` 是 Shell 函数，会覆盖 Bash 内置的 `help`；如需内置帮助可用 `builtin help`。
+
+首次运行 `uv` 会根据 `help.py` 顶部的 PEP 723 元数据安装 `rich` 和 `markdown-it-py` 到 uv 缓存，不需要手动创建虚拟环境。
 
 ### 不安装，直接在仓库目录试用
 
 ```bash
 cd /path/to/helpme
-.venv/bin/pip install -r requirements.txt
 source shell/help.bash
 help
-# 按 Ctrl+G 呼出命令选择器
+# 或直接：uv run --script help.py
 ```
 
-脚本会根据自身位置自动推导 `SERVER_HELP_HOME`。Ctrl+G 插入需要 Bash 4+；Ubuntu 24.04 自带 Bash 5。
+脚本会根据自身位置自动推导 `SERVER_HELP_HOME`。如果 `uv` 不在 PATH，可设置：
+
+```bash
+export SERVER_HELP_UV=/path/to/uv
+```
 
 ## 使用
 
@@ -102,7 +110,7 @@ help --reset         # 重置当前 Shell 的浏览位置
 程序启动时读取并解析一次 Markdown；同一次运行中切换界面不会重新读取文件。解析结果还会缓存到：
 
 ```text
-~/.cache/server-help/tree-v1-<help.md 的 sha1>.pickle
+~/.cache/server-help/tree-v2-<help.md 的 sha1>.pickle
 ```
 
 `help.md` 变化时缓存自动失效；缓存损坏时回退到正常解析。缓存只影响启动速度，不影响运行中的导航。
@@ -114,26 +122,18 @@ help --reset         # 重置当前 Shell 的浏览位置
 ## 开发与测试
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/python -m unittest discover -s tests -v
+# 使用 uv 临时提供测试依赖
+uv run --with rich --with markdown-it-py \
+  python -m unittest discover -s tests -v
 ```
 
-测试覆盖 Markdown 解析树、命令标记提取、聚焦导航、模糊搜索、状态恢复、缓存和命令行输出。
+测试覆盖 Markdown 解析树、命令标记提取、聚焦导航、模糊搜索、状态恢复、缓存、TUI 动作和命令行输出。
 
 ## 结构
 
 ```text
-help.py                 # 入口
+help.py                 # 单文件程序（PEP 723 内联依赖）
 help.md                 # 唯一内容源
-server_help/
-  cli.py                # 参数解析、启动时读取/缓存、--pick 输出
-  tui.py                # curses 树形界面、搜索、按键处理
-  parser.py             # Markdown AST -> 内容树
-  navigation.py         # 可见节点、聚焦、展开/折叠
-  search.py             # 大小写不敏感模糊搜索
-  renderer.py           # Rich 阅读视图
-  state.py              # 按 Shell 会话保存状态
 shell/help.bash         # help 函数与 Ctrl+G Widget
 tests/                  # unittest
 ```

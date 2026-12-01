@@ -6,8 +6,9 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from server_help import cli, state
-from server_help.parser import parse_markdown
+import help as cli
+import help as state
+from help import parse_markdown
 
 SAMPLE = """## A
 
@@ -28,7 +29,7 @@ class MainOutputTests(unittest.TestCase):
     def test_pick_writes_only_command_to_stdout(self):
         md = Path(__file__).resolve().parent.parent / "help.md"
         out, err = io.StringIO(), io.StringIO()
-        with patch("server_help.tui.run", return_value="docker ps"):
+        with patch("help.run", return_value="docker ps"):
             with redirect_stdout(out), redirect_stderr(err):
                 code = cli.main(["--pick", "--md", str(md), "--shell-pid", "123"])
         self.assertEqual(code, 0)
@@ -38,7 +39,7 @@ class MainOutputTests(unittest.TestCase):
     def test_pick_without_selection_writes_nothing(self):
         md = Path(__file__).resolve().parent.parent / "help.md"
         out, err = io.StringIO(), io.StringIO()
-        with patch("server_help.tui.run", return_value=None):
+        with patch("help.run", return_value=None):
             with redirect_stdout(out), redirect_stderr(err):
                 code = cli.main(["--pick", "--md", str(md), "--shell-pid", "123"])
         self.assertEqual(code, 0)
@@ -93,7 +94,7 @@ class TreeCacheTests(unittest.TestCase):
             return real_parse(text)
 
         text = SAMPLE
-        with patch("server_help.cli.parse_markdown", side_effect=counting_parse):
+        with patch("help.parse_markdown", side_effect=counting_parse):
             first = cli._load_tree(Path("help.md"), text, "hash")
             second = cli._load_tree(Path("help.md"), text, "hash")
         self.assertEqual(len(calls), 1)

@@ -3,6 +3,7 @@
 #
 # SERVER_HELP_HOME can override the install directory.  When unset, it is
 # derived from this file's location, so a git checkout works in place.
+# SERVER_HELP_UV can override the uv executable/command.
 
 if [[ -z "${SERVER_HELP_HOME:-}" ]]; then
     _help_script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -10,8 +11,10 @@ if [[ -z "${SERVER_HELP_HOME:-}" ]]; then
     unset _help_script_dir
 fi
 
+: "${SERVER_HELP_UV:=uv}"
+
 help() {
-    "$SERVER_HELP_HOME/.venv/bin/python" "$SERVER_HELP_HOME/help.py" "$@"
+    "$SERVER_HELP_UV" run --script "$SERVER_HELP_HOME/help.py" "$@"
 }
 
 # Insert the selected command into Readline's buffer.  It is never executed by
@@ -21,7 +24,7 @@ _help_widget() {
     # Capture BASHPID before the command substitution: inside $(...) it would
     # be the PID of the temporary subshell, not this interactive shell.
     pid=$BASHPID
-    cmd=$("$SERVER_HELP_HOME/.venv/bin/python" \
+    cmd=$("$SERVER_HELP_UV" run --script \
         "$SERVER_HELP_HOME/help.py" --pick --shell-pid "$pid")
     if [[ -n "$cmd" ]]; then
         READLINE_LINE="$cmd"

@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from server_help import state
-from server_help.parser import parse_markdown
+import help as state
+from help import parse_markdown
 
 SAMPLE = """## A
 

@@ -3,9 +3,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from server_help import state
-from server_help.parser import parse_markdown
-from server_help.tui import Tui
+import help as state
+from help import parse_markdown
+from help import Tui
 
 SAMPLE = """## A
 

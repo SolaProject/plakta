@@ -1,6 +1,6 @@
 import unittest
 
-from server_help.navigation import (
+from help import (
     collapse,
     default_expanded,
     expand,
@@ -14,7 +14,7 @@ from server_help.navigation import (
     visible_index,
     visible_nodes,
 )
-from server_help.parser import parse_markdown
+from help import parse_markdown
 
 SAMPLE = """## 服务器维护
 
