@@ -1,7 +1,7 @@
 """Render help content into the real terminal with Rich.
 
-Long-form reading intentionally happens outside fzf so the user can use native
-terminal mouse selection and copy (under tmux, hold Shift while dragging).
+Long-form reading intentionally happens outside the curses TUI so the user can
+use native terminal mouse selection and copy (under tmux, hold Shift).
 """
 
 from __future__ import annotations
@@ -48,7 +48,7 @@ def wait_for_enter(console: Console) -> None:
     Reading a page used to call input(); then arrow keys/Esc appeared to do
     nothing and only Ctrl+C escaped.  Raw one-byte reading fixes that.  The
     terminal is always restored, and pending escape-sequence bytes are
-    flushed so they do not leak into the next fzf invocation.
+    flushed so they do not leak into the next curses invocation.
     """
     console.print("\n[dim]按任意键返回导航…[/] ", end="")
 

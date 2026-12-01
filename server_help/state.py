@@ -51,23 +51,6 @@ def state_path(shell_pid: Optional[object]) -> Path:
     return cache_dir() / state_filename(shell_pid)
 
 
-def _session_key(shell_pid: Optional[object]) -> str:
-    name = state_filename(shell_pid)
-    if name.startswith("state-") and name.endswith(".json"):
-        return name[len("state-") : -len(".json")]
-    return "default"
-
-
-def session_list_path(shell_pid: Optional[object]) -> Path:
-    """Candidate list written by the transform helper for reload-sync."""
-    return cache_dir() / "nav-{0}.list".format(_session_key(shell_pid))
-
-
-def session_result_path(shell_pid: Optional[object]) -> Path:
-    """One-shot result file used by the single-process fzf mode."""
-    return cache_dir() / "nav-{0}.result.json".format(_session_key(shell_pid))
-
-
 def load_state(
     path: Path, root: Node, md_hash: str
 ) -> Tuple[Set[str], Optional[str], Node]:

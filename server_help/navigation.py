@@ -6,8 +6,8 @@ Two navigation gestures are intentionally different:
   its children are shown.  This is a drill-down, not an inline expansion.
 * Right expands a container in place inside the current focused view.
 
-fzf has no tree widget, so Python flattens the currently visible nodes before
-each fzf invocation.  Groups are always expanded and act as labels.
+The TUI flattens the currently visible nodes for drawing.  Groups are always
+expanded and act as labels.
 """
 
 from __future__ import annotations
