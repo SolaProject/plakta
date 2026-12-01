@@ -49,9 +49,9 @@ def _icon(node: Node, expanded: Set[str]) -> str:
 
 
 def _navigation_lines(
-    root: Node, expanded: Set[str]
+    root: Node, expanded: Set[str], focus: Node
 ) -> Tuple[List[Tuple[Node, int]], List[str]]:
-    visible = navigation.visible_nodes(root, expanded)
+    visible = navigation.visible_nodes(root, expanded, focus)
     lines = []
     for node, depth in visible:
         display = "{0}{1} {2}".format(
@@ -140,8 +140,9 @@ def _save(
     expanded: Set[str],
     cursor: Optional[str],
     md_hash: str,
+    focus: Node,
 ) -> None:
-    state.save_state(path, root, expanded, cursor, md_hash)
+    state.save_state(path, root, expanded, cursor, md_hash, focus)
 
 
 def _search(
@@ -176,18 +177,25 @@ def _run_navigation(
     pick: bool,
 ) -> Optional[str]:
     path = state.state_path(shell_pid)
-    expanded, cursor = state.load_state(path, root, md_hash)
+    expanded, cursor, focus = state.load_state(path, root, md_hash)
     cursor_node = navigation.find_node(root, cursor)
     if cursor_node is None:
-        cursor_node = navigation.first_selectable(root)
+        cursor_node = navigation.first_selectable(root, focus)
     notice = ""
 
     while True:
-        visible, lines = _navigation_lines(root, expanded)
+        visible, lines = _navigation_lines(root, expanded, focus)
         if not visible:
-            return None
+            # Defensive fallback for an empty/stale focus.
+            focus = root
+            visible, lines = _navigation_lines(root, expanded, focus)
+            if not visible:
+                return None
 
-        header = PICK_HEADER if pick else HEADER
+        location = "根目录" if focus.kind == "root" else focus.breadcrumb
+        header = "位置: {0}  |  {1}".format(
+            location, PICK_HEADER if pick else HEADER
+        )
         if notice:
             header = "{0}  |  {1}".format(header, notice)
 
@@ -200,7 +208,7 @@ def _run_navigation(
         )
 
         if key is None and selected is None:
-            _save(path, root, expanded, cursor_node.id if cursor_node else None, md_hash)
+            _save(path, root, expanded, cursor_node.id if cursor_node else None, md_hash, focus)
             return None
 
         node = _node_from_line(root, selected) or cursor_node
@@ -212,17 +220,21 @@ def _run_navigation(
         if key == "esc":
             # Without making Esc an expected key, fzf would abort and we would
             # lose the item currently highlighted.  Save it for next launch.
-            _save(path, root, expanded, node.id, md_hash)
+            _save(path, root, expanded, node.id, md_hash, focus)
             return None
 
         if key == "":  # Enter
             if node.kind in ("category", "section", "group") and node.children:
-                navigation.expand(node, expanded)
+                # Enter drills into the node: only its children are shown.
+                # Right, by contrast, expands in the current view.
+                focus = node
+                expanded.clear()
                 cursor_node = node.children[0]
+                notice = "已进入：{0}".format(node.title)
             elif node.kind == "entry":
                 if pick:
                     if node.command:
-                        _save(path, root, expanded, node.id, md_hash)
+                        _save(path, root, expanded, node.id, md_hash, focus)
                         return node.command
                     notice = "该条目没有可插入命令"
                 elif node.command:
@@ -244,9 +256,15 @@ def _run_navigation(
 
         elif key == "left":
             if not navigation.collapse(node, expanded):
-                parent = navigation.parent_target(node)
-                if parent is not None:
-                    cursor_node = parent
+                if focus.kind != "root":
+                    old_focus = focus
+                    focus = navigation.focus_parent(focus, root)
+                    cursor_node = old_focus
+                    notice = "已返回：{0}".format(
+                        "根目录" if focus.kind == "root" else focus.title
+                    )
+                else:
+                    cursor_node = node
             else:
                 cursor_node = node
 
@@ -255,15 +273,18 @@ def _run_navigation(
             cursor_node = node
 
         elif key == "ctrl-r":
+            focus = root
             expanded.clear()
-            first = navigation.first_selectable(root)
-            cursor_node = first
+            cursor_node = navigation.first_selectable(root, focus)
             notice = "已返回根目录"
 
         elif key == "ctrl-s":
             found = _search(root, node)
             if found is not None:
-                navigation.reveal(found, expanded)
+                focus = found.parent if found.parent is not None else root
+                if focus.kind == "root":
+                    focus = root
+                expanded.clear()
                 cursor_node = found
                 notice = "已定位：{0}".format(found.breadcrumb)
             else:
@@ -272,7 +293,7 @@ def _run_navigation(
         else:
             cursor_node = node
 
-        _save(path, root, expanded, cursor_node.id if cursor_node else None, md_hash)
+        _save(path, root, expanded, cursor_node.id if cursor_node else None, md_hash, focus)
 
 
 def _build_parser() -> argparse.ArgumentParser:

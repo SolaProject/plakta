@@ -1,8 +1,13 @@
-"""Tree visibility, expansion and cursor helpers.
+"""Tree visibility, focus, expansion and cursor helpers.
+
+Two navigation gestures are intentionally different:
+
+* Enter on a container enters it: the view is focused on that node and only
+  its children are shown.  This is a drill-down, not an inline expansion.
+* Right expands a container in place inside the current focused view.
 
 fzf has no tree widget, so Python flattens the currently visible nodes before
-each fzf invocation.  Categories and sections are collapsible; groups are
-always expanded and act as labels inside a section.
+each fzf invocation.  Groups are always expanded and act as labels.
 """
 
 from __future__ import annotations
@@ -15,12 +20,37 @@ CONTAINER_KINDS = ("category", "section", "group")
 
 
 def default_expanded(root: Node) -> Set[str]:
-    """Initial view: top-level categories open, sections closed."""
-    return {child.id for child in root.children if child.kind == "category"}
+    """Initial view: nothing expanded, only top-level categories visible."""
+    return set()
 
 
-def first_selectable(root: Node) -> Optional[Node]:
-    return root.children[0] if root.children else None
+def resolve_focus(root: Node, focus_id: Optional[str]) -> Node:
+    """Return the node whose children should be shown (root = top level)."""
+    if not focus_id or focus_id == root.id:
+        return root
+    node = find_node(root, focus_id)
+    if node is None or node.kind == "entry":
+        return root
+    return node
+
+
+def focus_parent(focus: Node, root: Node) -> Node:
+    if focus is None or focus.kind == "root":
+        return root
+    parent = focus.parent
+    if parent is None or parent.kind == "root":
+        return root
+    return parent
+
+
+def children_of(root: Node, focus: Optional[Node] = None) -> List[Node]:
+    parent = focus if focus is not None and focus.kind != "root" else root
+    return parent.children
+
+
+def first_selectable(root: Node, focus: Optional[Node] = None) -> Optional[Node]:
+    children = children_of(root, focus)
+    return children[0] if children else None
 
 
 def find_node(root: Node, node_id: Optional[str]) -> Optional[Node]:
@@ -32,22 +62,20 @@ def find_node(root: Node, node_id: Optional[str]) -> Optional[Node]:
     return None
 
 
-def visible_nodes(root: Node, expanded: Set[str]) -> List[Tuple[Node, int]]:
-    """Return (node, depth) pairs in display order.
-
-    Groups have no independent collapse state: once the parent section is open,
-    a group's entries are visible too.  This keeps the tree predictable and
-    avoids an extra keypress for every group.
-    """
+def visible_nodes(
+    root: Node, expanded: Set[str], focus: Optional[Node] = None
+) -> List[Tuple[Node, int]]:
+    """Return (node, depth) pairs for the current focused view."""
+    parent = focus if focus is not None and focus.kind != "root" else root
     result: List[Tuple[Node, int]] = []
 
-    def visit(parent: Node, depth: int) -> None:
-        for child in parent.children:
+    def visit(current: Node, depth: int) -> None:
+        for child in current.children:
             result.append((child, depth))
             if child.kind == "group" or child.id in expanded:
                 visit(child, depth + 1)
 
-    visit(root, 0)
+    visit(parent, 0)
     return result
 
 
@@ -57,6 +85,12 @@ def reveal(node: Node, expanded: Set[str]) -> Set[str]:
         if ancestor.kind in CONTAINER_KINDS:
             expanded.add(ancestor.id)
     return expanded
+
+
+def is_descendant(node: Node, ancestor: Node) -> bool:
+    if node is ancestor:
+        return True
+    return ancestor in node.ancestors()
 
 
 def is_expanded(node: Node, expanded: Set[str]) -> bool:

@@ -114,6 +114,26 @@ class NavigationLoopTests(unittest.TestCase):
             )
         self.assertIsNone(result)
 
+    def test_enter_drills_into_category_and_starts_collapsed(self):
+        category = self.root.children[0]
+        section = category.children[0]
+        responses = [
+            ("", line_for(category)),
+            ("esc", line_for(section)),
+        ]
+
+        with patch("server_help.cli._fzf", side_effect=lambda *a, **k: responses.pop(0)):
+            result = cli._run_navigation(
+                self.root, "hash", "test-pid", self.console, pick=True
+            )
+        self.assertIsNone(result)
+        from server_help import state
+
+        data = json.loads(state.state_path("test-pid").read_text(encoding="utf-8"))
+        self.assertEqual(data["focus"], category.id)
+        self.assertEqual(data["cursor"], section.id)
+        self.assertEqual(data["expanded"], [])
+
     def test_esc_saves_highlighted_cursor(self):
         section = self.root.children[0].children[0]
         with patch("server_help.cli._fzf", return_value=("esc", line_for(section))):

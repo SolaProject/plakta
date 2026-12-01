@@ -56,6 +56,12 @@ Keep parsing, navigation, rendering, and state responsibilities separate.
 Content tree: category -> section -> optional group -> entry. Sections and
 categories may contain entries directly; the group level is optional.
 
+Navigation is a focused drill-down, not a permanently expanded tree:
+the initial view shows only top-level categories, all collapsed. Enter focuses
+a container and shows only its direct children; Right expands a container
+inline inside the current focused view. A node's focused view is identified by
+its ID in state.
+
 A command entry must end with the HTML comment marker:
 
 ```markdown
@@ -80,10 +86,12 @@ Rich output and must be stripped before rendering/searching.
 - Do **not** add `--nth=2`: after `--with-nth`, `--nth` indexes the transformed line and breaks matching.
 - Navigation keys are collected with `--expect=left,right,ctrl-o,ctrl-s,ctrl-r,esc`.
 - `esc` is an expected key so fzf returns the highlighted item; without it, abort loses the cursor position needed for state restore.
-- Keys: Enter on category/section/group = expand and move to the first child; Enter on command entry = pick in `--pick`, otherwise show a Ctrl+G hint; Right = expand only; Left = collapse else parent; Ctrl+O = read; Ctrl+S = search; Ctrl+R = root; Esc = quit.
+- Keys: Enter on category/section/group = focus that node and show only its direct children (cursor moves to the first child); Enter on command entry = pick in `--pick`, otherwise show a Ctrl+G hint; Right = expand inline only; Left = collapse else return to the parent focus; Ctrl+O = read; Ctrl+S = search; Ctrl+R = root; Esc = quit.
+- `navigation.visible_nodes(root, expanded, focus)` restricts the list to `focus.children`. Enter changes focus, not the expanded set; clear `expanded` when entering so a new focused view starts collapsed.
 - Cursor positioning needs `--sync` and fzf's `pos(N)` is **1-based**: pass `visible_index + 1` via `start:pos(...)`. Without `--sync`, positioning is unreliable and Enter/Right appear identical.
 - Use `--height=95%`: at 100% fzf takes the alternate screen, so every relaunch flashes back to the original terminal. Inline height redraws in place.
 - Groups are always expanded; only categories and sections have collapse state.
+- The header always shows the current focus breadcrumb (`位置: ...`) so a drilled-in view is understandable.
 - Restore the terminal on Esc/Ctrl+C and fzf failure. Treat fzf exit 1/130 as cancel.
 - Ctrl+S is terminal XOFF outside raw mode; fzf owns it while the UI is open, and the app does not bind it elsewhere.
 - Body text must not be the fzf preview/reading surface.
@@ -98,7 +106,9 @@ Use `[ \t]*` only.
 
 - Files: `~/.cache/server-help/state-<shell-pid>.json`.
 - Pass `$BASHPID` from the Bash widget; direct `help` falls back to `os.getppid()`.
-- Persist expanded IDs and cursor ID; validate against the current tree and fall back to the first category.
+- `STATE_VERSION` is 2 and persists `focus`, `expanded`, and `cursor`. Version 1 files are ignored so an upgrade starts fully collapsed.
+- `default_expanded()` is empty; do not reintroduce auto-expanded categories.
+- Validate the cursor against the focused view; if it is outside that subtree, fall back to the first direct child. Reveal ancestors for restored cursors so they remain reachable.
 - State writes are atomic and failures are ignored so a read-only home does not break the tool.
 - `help --reset` deletes only the current session's state.
 
@@ -116,6 +126,11 @@ READLINE_POINT=${#READLINE_LINE}
 
 Register with `bind -x`; only modify `READLINE_LINE` when `$cmd` is non-empty.
 
+This is verified end-to-end on Bash 5: after Ctrl+G and selecting a command,
+the command replaces the current Readline line and is not executed. macOS's
+system Bash 3.2 does not honor the assignment, but that is not the target
+environment. Directly running `help --pick` only prints the command.
+
 ## Commands
 
 ```bash
@@ -130,7 +145,7 @@ python3 -m venv .venv
 
 `SERVER_HELP_MD` also overrides the content path. Tests are stdlib `unittest`
 and cover parser tree shape, marker extraction, navigation, own_content search,
-state recovery, fzf output parsing, and `--pick` stdout purity.
+focus drill-down, state recovery, fzf output parsing, and `--pick` stdout purity.
 
 ## Initial content policy
 

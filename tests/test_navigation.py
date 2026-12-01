@@ -6,7 +6,10 @@ from server_help.navigation import (
     expand,
     find_node,
     first_selectable,
+    focus_parent,
+    is_descendant,
     parent_target,
+    resolve_focus,
     reveal,
     visible_index,
     visible_nodes,
@@ -30,28 +33,43 @@ SAMPLE = """## 服务器维护
 class NavigationTests(unittest.TestCase):
     def setUp(self):
         self.root = parse_markdown(SAMPLE)
-        self.docker = self.root.children[0].children[0]
+        self.category = self.root.children[0]
+        self.docker = self.category.children[0]
         self.group = self.docker.children[0]
         self.entry = self.group.children[0]
 
-    def test_default_expands_only_categories(self):
-        visible = [n.title for n, _ in visible_nodes(self.root, default_expanded(self.root))]
-        self.assertEqual(
-            visible, ["服务器维护", "Docker", "终端操作", "前往行首：Ctrl+a"]
-        )
+    def test_initial_view_shows_only_top_level_categories(self):
+        visible = [
+            n.title for n, _ in visible_nodes(self.root, default_expanded(self.root))
+        ]
+        self.assertEqual(visible, ["服务器维护", "终端操作"])
+        self.assertEqual(default_expanded(self.root), set())
 
-    def test_expanding_section_shows_group_and_entries(self):
-        expanded = default_expanded(self.root)
+    def test_enter_focus_shows_only_direct_children(self):
+        focus = resolve_focus(self.root, self.category.id)
+        visible = [n.title for n, _ in visible_nodes(self.root, set(), focus)]
+        self.assertEqual(visible, ["Docker"])
+        self.assertEqual(first_selectable(self.root, focus).title, "Docker")
+
+    def test_right_expands_inside_focused_view(self):
+        focus = resolve_focus(self.root, self.category.id)
+        expanded = set()
         expand(self.docker, expanded)
-        visible = [n.title for n, _ in visible_nodes(self.root, expanded)]
-        self.assertIn("运行维护", visible)
-        self.assertIn("查看容器：docker ps", visible)
+        visible = [n.title for n, _ in visible_nodes(self.root, expanded, focus)]
+        self.assertEqual(visible, ["Docker", "运行维护", "查看容器：docker ps"])
 
     def test_group_is_always_expanded(self):
-        expanded = default_expanded(self.root)
-        expand(self.docker, expanded)
-        self.assertIn(self.group.id, [n.id for n, _ in visible_nodes(self.root, expanded)])
-        self.assertNotIn(self.group.id, expanded)
+        focus = resolve_focus(self.root, self.docker.id)
+        visible = [n.id for n, _ in visible_nodes(self.root, set(), focus)]
+        self.assertIn(self.group.id, visible)
+        self.assertIn(self.entry.id, visible)
+
+    def test_focus_parent_walks_back_to_root(self):
+        self.assertIs(focus_parent(self.docker, self.root), self.category)
+        self.assertIs(focus_parent(self.category, self.root), self.root)
+        self.assertIs(focus_parent(self.root, self.root), self.root)
+        self.assertTrue(is_descendant(self.entry, self.category))
+        self.assertFalse(is_descendant(self.category, self.entry))
 
     def test_reveal_expands_ancestors(self):
         expanded = set()
@@ -61,18 +79,17 @@ class NavigationTests(unittest.TestCase):
         self.assertIn(self.group.id, expanded)
 
     def test_collapse_and_parent_target(self):
-        expanded = default_expanded(self.root)
+        expanded = set()
         expand(self.docker, expanded)
         self.assertTrue(collapse(self.docker, expanded))
         self.assertFalse(collapse(self.docker, expanded))
         self.assertEqual(parent_target(self.entry), self.group)
-        self.assertEqual(parent_target(self.docker), self.root.children[0])
-        self.assertIsNone(parent_target(self.root.children[0]))
+        self.assertEqual(parent_target(self.docker), self.category)
+        self.assertIsNone(parent_target(self.category))
 
     def test_visible_index_and_find_node(self):
-        expanded = default_expanded(self.root)
-        visible = visible_nodes(self.root, expanded)
-        self.assertEqual(visible_index(visible, self.root.children[1]), 2)
+        visible = visible_nodes(self.root, set())
+        self.assertEqual(visible_index(visible, self.root.children[1]), 1)
         self.assertIs(find_node(self.root, self.entry.id), self.entry)
         self.assertIs(first_selectable(self.root), self.root.children[0])
 
