@@ -19,11 +19,14 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import List, Optional, Sequence, Set, Tuple
+from typing import TYPE_CHECKING, List, Optional, Sequence, Set, Tuple
 
-from rich.console import Console
+# Rich is expensive to import and is not needed by the per-key fzf helper.
+# Keep it out of the helper's startup path.
+if TYPE_CHECKING:
+    from rich.console import Console
 
-from . import navigation, renderer, search, state
+from . import navigation, search, state
 from .parser import Node, parse_markdown
 
 NAV_KEYS = ["ctrl-o", "ctrl-s", "ctrl-r", "esc"]
@@ -281,7 +284,9 @@ def _search(
     return _node_from_line(root, selected)
 
 
-def _render(console: Console, node: Node) -> None:
+def _render(console: "Console", node: Node) -> None:
+    from . import renderer
+
     renderer.render_node(console, node)
     renderer.wait_for_enter(console)
 
@@ -779,6 +784,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             args.fzf_action,
             args.node,
         )
+
+    # Import Rich here, not at module import time: helper mode never needs it.
+    from rich.console import Console
 
     # In --pick mode every UI/diagnostic must stay off stdout.
     console = Console(file=sys.stderr if args.pick else sys.stdout)

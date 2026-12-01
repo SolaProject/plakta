@@ -88,6 +88,7 @@ Rich output and must be stripped before rendering/searching.
 - The helper is invoked with `{1}` (current ID). When a query has zero matches the placeholder is empty; left/right must use the saved cursor, and Enter must be a no-op.
 - `transform()` was added in fzf 0.45.0; `reload-sync` and 1-based `pos` exist in 0.44. Ubuntu 24.04 apt fzf is 0.44.1, so it uses the compatibility loop unless the user installs newer fzf.
 - Reading/search still leave fzf intentionally, then relaunch navigation; only navigation actions are in-place.
+- The per-key helper must stay fast: `cli.py` lazily imports Rich only in `main()`/`_render`, so helper startup does not load Rich/Pygments. Do not add heavy imports to the helper path; each navigation key forks a fresh Python process and fzf blocks on `reload-sync`.
 - Lines are `id<TAB>display`; fzf uses `--with-nth=2` so the ID is hidden and the display field is searchable.
 - Do **not** add `--nth=2`: after `--with-nth`, `--nth` indexes the transformed line and breaks matching.
 - Search is forced case-insensitive with `--ignore-case` in both modes.

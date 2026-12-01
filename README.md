@@ -88,6 +88,7 @@ help --legacy        # 强制使用重启 fzf 的兼容模式
 程序启动时检测 `fzf --version`：
 
 - **fzf ≥ 0.45**：使用单进程模式。按键通过 fzf 的 `transform` 调用 Python helper 计算新的可见节点，再由 `reload-sync + pos` 原地刷新。进入分类、展开/折叠、返回上级都不会退出 fzf，因此导航过程中没有重绘闪烁。
+  - 每次按键都会启动一个轻量 Python helper，并等待它返回后再刷新；本地通常几十毫秒，SSH 或慢机器上会更明显。这是保持单进程、避免闪烁的代价。
 - **fzf < 0.45**（例如 Ubuntu 24.04 apt 的 0.44.1）：自动回退到“每次操作重新启动 fzf”的兼容模式。使用 `--height=95%` 避免 alternate screen 闪回，但列表仍会重绘一次。
 - 可用 `help --legacy` 强制使用兼容模式。
 
