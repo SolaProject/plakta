@@ -87,6 +87,20 @@ def reveal(node: Node, expanded: Set[str]) -> Set[str]:
     return expanded
 
 
+def reveal_under(node: Node, focus: Node, expanded: Set[str]) -> Set[str]:
+    """Expand ancestors between focus and node, not the focus itself.
+
+    In a focused view the focus node is not displayed, so expanding it only
+    pollutes saved state (and would make it open when returning to the parent).
+    """
+    for ancestor in node.ancestors():
+        if ancestor is focus:
+            continue
+        if ancestor.kind in CONTAINER_KINDS and is_descendant(ancestor, focus):
+            expanded.add(ancestor.id)
+    return expanded
+
+
 def is_descendant(node: Node, ancestor: Node) -> bool:
     if node is ancestor:
         return True

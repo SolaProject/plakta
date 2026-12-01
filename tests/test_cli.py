@@ -204,19 +204,51 @@ class MainOutputTests(unittest.TestCase):
     def test_pick_writes_only_command_to_stdout(self):
         md = Path(__file__).resolve().parent.parent / "help.md"
         out, err = io.StringIO(), io.StringIO()
-        with patch("server_help.cli._run_navigation", return_value="docker ps"):
-            with redirect_stdout(out), redirect_stderr(err):
-                code = cli.main(["--pick", "--md", str(md), "--shell-pid", "123"])
+        with patch("server_help.cli._fzf_version", return_value=None):
+            with patch("server_help.cli._run_navigation", return_value="docker ps"):
+                with redirect_stdout(out), redirect_stderr(err):
+                    code = cli.main(["--pick", "--md", str(md), "--shell-pid", "123"])
         self.assertEqual(code, 0)
         self.assertEqual(out.getvalue(), "docker ps\n")
         self.assertEqual(err.getvalue(), "")
 
+    def test_main_uses_single_process_for_new_fzf(self):
+        md = Path(__file__).resolve().parent.parent / "help.md"
+        out = io.StringIO()
+        with patch("server_help.cli._fzf_version", return_value=(0, 75, 0)):
+            with patch("server_help.cli._run_navigation_reload", return_value="x") as single:
+                with patch("server_help.cli._run_navigation") as legacy:
+                    with redirect_stdout(out):
+                        code = cli.main(
+                            ["--pick", "--md", str(md), "--shell-pid", "123"]
+                        )
+        self.assertEqual(code, 0)
+        single.assert_called_once()
+        legacy.assert_not_called()
+        self.assertEqual(out.getvalue(), "x\n")
+
+    def test_main_uses_legacy_for_old_fzf(self):
+        md = Path(__file__).resolve().parent.parent / "help.md"
+        out = io.StringIO()
+        with patch("server_help.cli._fzf_version", return_value=(0, 44, 1)):
+            with patch("server_help.cli._run_navigation_reload") as single:
+                with patch("server_help.cli._run_navigation", return_value="y") as legacy:
+                    with redirect_stdout(out):
+                        code = cli.main(
+                            ["--pick", "--md", str(md), "--shell-pid", "123"]
+                        )
+        self.assertEqual(code, 0)
+        legacy.assert_called_once()
+        single.assert_not_called()
+        self.assertEqual(out.getvalue(), "y\n")
+
     def test_pick_without_selection_writes_nothing(self):
         md = Path(__file__).resolve().parent.parent / "help.md"
         out, err = io.StringIO(), io.StringIO()
-        with patch("server_help.cli._run_navigation", return_value=None):
-            with redirect_stdout(out), redirect_stderr(err):
-                code = cli.main(["--pick", "--md", str(md), "--shell-pid", "123"])
+        with patch("server_help.cli._fzf_version", return_value=None):
+            with patch("server_help.cli._run_navigation", return_value=None):
+                with redirect_stdout(out), redirect_stderr(err):
+                    code = cli.main(["--pick", "--md", str(md), "--shell-pid", "123"])
         self.assertEqual(code, 0)
         self.assertEqual(out.getvalue(), "")
         self.assertEqual(err.getvalue(), "")

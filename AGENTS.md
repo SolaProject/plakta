@@ -81,18 +81,25 @@ Rich output and must be stripped before rendering/searching.
 
 ## fzf interaction
 
-- Python owns the tree and relaunches fzf after each action. Do not introduce a fzf `reload` state machine for v1.
+- `main()` detects `fzf --version` and selects a mode:
+  - fzf >= 0.45: single-process mode using `transform()` + `reload-sync` + `pos`; Python helper `--fzf-action` computes the next state/list.
+  - older fzf or `--legacy`: relaunch fzf after each action (compatibility loop).
+- In single-process mode every key binding is `key:transform(<help.py --fzf-action ...>)`. The helper writes the new candidate list/state and prints exactly one action string; never print diagnostics on stdout.
+- The helper is invoked with `{1}` (current ID). When a query has zero matches the placeholder is empty; left/right must use the saved cursor, and Enter must be a no-op.
+- `transform()` was added in fzf 0.45.0; `reload-sync` and 1-based `pos` exist in 0.44. Ubuntu 24.04 apt fzf is 0.44.1, so it uses the compatibility loop unless the user installs newer fzf.
+- Reading/search still leave fzf intentionally, then relaunch navigation; only navigation actions are in-place.
 - Lines are `id<TAB>display`; fzf uses `--with-nth=2` so the ID is hidden and the display field is searchable.
 - Do **not** add `--nth=2`: after `--with-nth`, `--nth` indexes the transformed line and breaks matching.
-- `--expect` covers `ctrl-o,ctrl-s,ctrl-r,esc`; `esc` is expected so fzf returns the highlighted item and state can be saved.
-- Left/right are bound to `print(__LEFT__)+accept` / `print(__RIGHT__)+accept`. Do not rely on `--expect=left,right` while a query is active; fzf may keep the key for query cursor movement or accept an empty result.
-- fzf exits with code 1 when left/right is accepted while the query has zero matches. Parse the sentinel payload before treating return code 1 as cancel; otherwise pressing left during a no-match search quits the app.
-- Search is forced case-insensitive with `--ignore-case`.
-- Enter with a zero-match query has no selection and must be a no-op, not a quit. Only a truly empty fzf output (abort) exits.
+- Search is forced case-insensitive with `--ignore-case` in both modes.
+- Compatibility loop only:
+  - `--expect` covers `ctrl-o,ctrl-s,ctrl-r,esc`; `esc` is expected so fzf returns the highlighted item and state can be saved.
+  - Left/right are bound to `print(__LEFT__)+accept` / `print(__RIGHT__)+accept`. Do not rely on `--expect=left,right` while a query is active; fzf may keep the key for query cursor movement or accept an empty result.
+  - fzf exits with code 1 when left/right is accepted while the query has zero matches. Parse the sentinel payload before treating return code 1 as cancel; otherwise pressing left during a no-match search quits the app.
+  - Enter with a zero-match query has no selection and must be a no-op, not a quit. Only a truly empty fzf output (abort) exits.
 - Keys: Enter on category/section/group = focus that node and show only its direct children (cursor moves to the first child); Enter on command entry = pick in `--pick`, otherwise show a Ctrl+G hint; Right = expand inline only; Left = collapse else return to the parent focus; Ctrl+O = read; Ctrl+S = search; Ctrl+R = root; Esc = quit.
 - `navigation.visible_nodes(root, expanded, focus)` restricts the list to `focus.children`. Enter changes focus, not the expanded set; clear `expanded` when entering so a new focused view starts collapsed.
 - Cursor positioning needs `--sync` and fzf's `pos(N)` is **1-based**: pass `visible_index + 1` via `start:pos(...)`. Without `--sync`, positioning is unreliable and Enter/Right appear identical.
-- Use `--height=95%`: at 100% fzf takes the alternate screen, so every relaunch flashes back to the original terminal. Inline height avoids the alternate-screen switch, but relaunching still redraws the list once. Eliminating that redraw entirely needs a single-process fzf reload that preserves the cursor (fzf 0.44 on Ubuntu lacks `--id-nth`), which is not implemented.
+- Use `--height=95%`: at 100% fzf takes the alternate screen, so every exit/relaunch flashes back to the original terminal. Inline height avoids the alternate-screen switch. Single-process mode avoids the redraw entirely for navigation; the compatibility loop still redraws once per action.
 - Groups are always expanded; only categories and sections have collapse state.
 - The header always shows the current focus breadcrumb (`位置: ...`) so a drilled-in view is understandable.
 - Restore the terminal on Esc/Ctrl+C and fzf failure. Treat fzf exit 1/130 as cancel.
@@ -117,10 +124,12 @@ Ctrl+O is the explicit way to read them.
 ## State
 
 - Files: `~/.cache/server-help/state-<shell-pid>.json`.
+- Single-process helper files: `~/.cache/server-help/nav-<shell-pid>.list` and `nav-<shell-pid>.result.json`. The result file is one-shot and cleared before each fzf start.
 - Pass `$BASHPID` from the Bash widget; direct `help` falls back to `os.getppid()`.
 - `STATE_VERSION` is 2 and persists `focus`, `expanded`, and `cursor`. Version 1 files are ignored so an upgrade starts fully collapsed.
 - `default_expanded()` is empty; do not reintroduce auto-expanded categories.
-- Validate the cursor against the focused view; if it is outside that subtree, fall back to the first direct child. Reveal ancestors for restored cursors so they remain reachable.
+- Validate the cursor against the focused view; if it is outside that subtree, fall back to the first direct child.
+- Use `reveal_under(node, focus, expanded)`, not `reveal()`: expanding the focus node pollutes state and makes the parent view unexpectedly open when backing out.
 - State writes are atomic and failures are ignored so a read-only home does not break the tool.
 - `help --reset` deletes only the current session's state.
 
@@ -155,13 +164,15 @@ python3 -m venv .venv
 .venv/bin/python help.py                 # browse
 .venv/bin/python help.py --pick          # widget mode
 .venv/bin/python help.py --reset         # clear this session's state
+.venv/bin/python help.py --legacy        # force the relaunch compatibility loop
 .venv/bin/python help.py --md other.md   # alternate content file
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
 `SERVER_HELP_MD` also overrides the content path. Tests are stdlib `unittest`
 and cover parser tree shape, marker extraction, navigation, own_content search,
-focus drill-down, state recovery, fzf output parsing, and `--pick` stdout purity.
+focus drill-down, version selection, transform helper actions, state recovery,
+fzf output parsing, and `--pick` stdout purity.
 
 ## Initial content policy
 

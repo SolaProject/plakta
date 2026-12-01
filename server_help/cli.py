@@ -10,10 +10,14 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import List, Optional, Sequence, Set, Tuple
 
@@ -36,8 +40,38 @@ PICK_HEADER = (
 )
 
 
+TRANSFORM_MIN_VERSION = (0, 45, 0)
+FZF_ACTION_KEYS = ("right", "left", "enter", "ctrl-o", "ctrl-s", "ctrl-r", "esc")
+
+
 class FzfError(RuntimeError):
     pass
+
+
+def _parse_version(text: str) -> Optional[Tuple[int, int, int]]:
+    match = re.search(r"(\d+)\.(\d+)\.(\d+)", text)
+    if not match:
+        return None
+    return tuple(int(part) for part in match.groups())
+
+
+def _fzf_version() -> Optional[Tuple[int, int, int]]:
+    if not shutil.which("fzf"):
+        return None
+    try:
+        completed = subprocess.run(
+            ["fzf", "--version"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        )
+    except OSError:
+        return None
+    if completed.returncode != 0:
+        return None
+    return _parse_version(completed.stdout)
+
+
+def _supports_single_process(version: Optional[Tuple[int, int, int]]) -> bool:
+    # transform() was added in fzf 0.45.0; reload-sync and pos are older.
+    return version is not None and version >= TRANSFORM_MIN_VERSION
 
 
 def _icon(node: Node, expanded: Set[str]) -> str:
@@ -151,6 +185,72 @@ def _node_from_line(root: Node, line: Optional[str]) -> Optional[Node]:
     return navigation.find_node(root, node_id)
 
 
+def _nav_header(focus: Node, pick: bool, notice: str = "") -> str:
+    location = "根目录" if focus.kind == "root" else focus.breadcrumb
+    header = "位置: {0}  |  {1}".format(
+        location, PICK_HEADER if pick else HEADER
+    )
+    if notice:
+        header = "{0}  |  {1}".format(header, notice)
+    return header
+
+
+def _safe_action_text(text: str) -> str:
+    # fzf actions are separated by '+' and arguments end at ')'.  Avoid both
+    # characters inside the header argument.
+    return text.replace(")", "）").replace("+", "＋").replace("\n", " ")
+
+
+def _header_action(text: str) -> str:
+    return "change-header({0})".format(_safe_action_text(text))
+
+
+def _reload_action(list_path: Path, index: int, header: str) -> str:
+    # pos() is 1-based; clear the query so it cannot filter the new view.
+    return "clear-query+reload-sync(cat {0})+pos({1})+{2}".format(
+        shlex.quote(str(list_path)),
+        max(0, index) + 1,
+        _header_action(header),
+    )
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=path.name + ".", suffix=".tmp", dir=str(path.parent)
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(tmp_name, path)
+    finally:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+
+
+def _write_list(path: Path, lines: Sequence[str]) -> None:
+    _write_atomic(path, "\n".join(lines) + ("\n" if lines else ""))
+
+
+def _write_result(path: Path, payload: dict) -> None:
+    _write_atomic(path, json.dumps(payload, ensure_ascii=False) + "\n")
+
+
+def _read_result(path: Path) -> Optional[dict]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _clear_result(path: Path) -> None:
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
 def _save(
     path: Path,
     root: Node,
@@ -209,12 +309,7 @@ def _run_navigation(
             if not visible:
                 return None
 
-        location = "根目录" if focus.kind == "root" else focus.breadcrumb
-        header = "位置: {0}  |  {1}".format(
-            location, PICK_HEADER if pick else HEADER
-        )
-        if notice:
-            header = "{0}  |  {1}".format(header, notice)
+        header = _nav_header(focus, pick, notice)
 
         key, selected = _fzf(
             lines,
@@ -335,6 +430,270 @@ def _run_navigation(
         _save(path, root, expanded, cursor_node.id if cursor_node else None, md_hash, focus)
 
 
+def _helper_command(
+    shell_pid: object, md_path: Path, pick: bool, action: str
+) -> str:
+    script = Path(__file__).resolve().parent.parent / "help.py"
+    parts = [
+        sys.executable,
+        str(script),
+        "--fzf-action",
+        action,
+        "--node",
+        "{1}",
+        "--shell-pid",
+        str(shell_pid),
+        "--md",
+        str(md_path),
+    ]
+    if pick:
+        parts.append("--pick")
+    # Keep the fzf placeholder unquoted so fzf can substitute the current ID.
+    return " ".join(
+        part if part == "{1}" else shlex.quote(part) for part in parts
+    )
+
+
+def _single_process_args(
+    header: str,
+    pick: bool,
+    shell_pid: object,
+    md_path: Path,
+    start_index: int,
+) -> List[str]:
+    args = [
+        "fzf",
+        "--height=95%",
+        "--layout=reverse",
+        "--cycle",
+        "--no-multi",
+        "--ansi",
+        "--sync",
+        "--ignore-case",
+        "--delimiter=\\t",
+        "--with-nth=2",
+        "--header={0}".format(header),
+        "--header-first",
+        "--prompt={0}".format("选择命令> " if pick else "help> "),
+        "--pointer=▶",
+        "--info=inline",
+        "--tiebreak=index",
+        "--bind=start:pos({0})".format(max(0, start_index) + 1),
+    ]
+    bindings = [
+        ("right", "right"),
+        ("left", "left"),
+        ("enter", "enter"),
+        ("ctrl-o", "ctrl-o"),
+        ("ctrl-s", "ctrl-s"),
+        ("ctrl-r", "ctrl-r"),
+        ("esc", "esc"),
+        ("ctrl-c", "esc"),
+    ]
+    for key, action in bindings:
+        command = _helper_command(shell_pid, md_path, pick, action)
+        args.append("--bind={0}:transform({1})".format(key, command))
+    return args
+
+
+def _handle_fzf_action(
+    root: Node,
+    md_hash: str,
+    shell_pid: object,
+    pick: bool,
+    action: str,
+    node_id: Optional[str],
+) -> int:
+    """Compute the next state/list or result for one fzf key press.
+
+    Called by fzf's transform() action.  stdout must contain only a single
+    fzf action string; all diagnostics stay on stderr.
+    """
+    path = state.state_path(shell_pid)
+    list_path = state.session_list_path(shell_pid)
+    result_path = state.session_result_path(shell_pid)
+    expanded, cursor, focus = state.load_state(path, root, md_hash)
+    node = navigation.find_node(root, node_id) or navigation.find_node(root, cursor)
+    if node is None:
+        node = navigation.first_selectable(root, focus)
+
+    if node is None:
+        sys.stdout.write(_header_action(_nav_header(focus, pick, "没有可用条目")) + "\n")
+        return 0
+
+    if action == "enter" and not (node_id or "").strip():
+        # Zero-match query: there is no highlighted item to enter.
+        sys.stdout.write(
+            _header_action(_nav_header(focus, pick, "没有匹配项；按 ← 清除搜索")) + "\n"
+        )
+        return 0
+
+    def save(cursor_node: Optional[Node]) -> None:
+        state.save_state(
+            path,
+            root,
+            expanded,
+            cursor_node.id if cursor_node else None,
+            md_hash,
+            focus,
+        )
+
+    def reload(cursor_node: Optional[Node], notice: str = "") -> int:
+        nonlocal focus
+        visible, lines = _navigation_lines(root, expanded, focus)
+        if not visible:
+            focus = root
+            visible, lines = _navigation_lines(root, expanded, focus)
+        cursor_node = cursor_node or navigation.first_selectable(root, focus)
+        save(cursor_node)
+        _write_list(list_path, lines)
+        index = navigation.visible_index(visible, cursor_node)
+        header = _nav_header(focus, pick, notice)
+        sys.stdout.write(_reload_action(list_path, index, header) + "\n")
+        return 0
+
+    def finish(result: dict, action_string: str) -> int:
+        _write_result(result_path, result)
+        sys.stdout.write(action_string + "\n")
+        return 0
+
+    notice = ""
+
+    if action == "esc":
+        save(node)
+        return finish({"action": "quit"}, "abort")
+
+    if action == "enter":
+        if node.kind in ("category", "section", "group") and node.children:
+            focus = node
+            expanded.clear()
+            return reload(node.children[0], "已进入：{0}".format(node.title))
+        if node.kind == "entry" and pick:
+            if node.command:
+                save(node)
+                return finish(
+                    {"action": "pick", "command": node.command}, "accept"
+                )
+            notice = "该条目没有可插入命令"
+        elif node.kind == "entry" and not node.command:
+            save(node)
+            return finish({"action": "read", "node": node.id}, "abort")
+        elif node.kind == "entry":
+            notice = "命令条目：按 Ctrl+G 插入，Ctrl+O 阅读"
+        elif pick:
+            notice = "该节点没有可插入命令；Ctrl+O 阅读"
+        else:
+            save(node)
+            return finish({"action": "read", "node": node.id}, "abort")
+        save(node)
+        sys.stdout.write(
+            _header_action(_nav_header(focus, pick, notice)) + "\n"
+        )
+        return 0
+
+    if action == "right":
+        if node.kind in ("category", "section"):
+            navigation.expand(node, expanded)
+        return reload(node)
+
+    if action == "left":
+        if not navigation.collapse(node, expanded):
+            if focus.kind != "root":
+                old_focus = focus
+                focus = navigation.focus_parent(focus, root)
+                notice = "已返回：{0}".format(
+                    "根目录" if focus.kind == "root" else focus.title
+                )
+                return reload(old_focus, notice)
+        return reload(node)
+
+    if action == "ctrl-r":
+        focus = root
+        expanded.clear()
+        return reload(navigation.first_selectable(root, focus), "已返回根目录")
+
+    if action == "ctrl-o":
+        save(node)
+        return finish({"action": "read", "node": node.id}, "abort")
+
+    if action == "ctrl-s":
+        save(node)
+        return finish({"action": "search", "node": node.id}, "abort")
+
+    sys.stdout.write(_header_action(_nav_header(focus, pick, "未知操作")) + "\n")
+    return 0
+
+
+def _run_navigation_reload(
+    root: Node,
+    md_hash: str,
+    shell_pid: object,
+    console: Console,
+    pick: bool,
+    md_path: Path,
+) -> Optional[str]:
+    """Single-process fzf loop for fzf >= 0.45 (transform + reload-sync)."""
+    path = state.state_path(shell_pid)
+    result_path = state.session_result_path(shell_pid)
+
+    while True:
+        _clear_result(result_path)
+        expanded, cursor, focus = state.load_state(path, root, md_hash)
+        cursor_node = navigation.find_node(root, cursor)
+        if cursor_node is None:
+            cursor_node = navigation.first_selectable(root, focus)
+        visible, lines = _navigation_lines(root, expanded, focus)
+        if not visible:
+            focus = root
+            visible, lines = _navigation_lines(root, expanded, focus)
+            if not visible:
+                return None
+
+        start_index = navigation.visible_index(visible, cursor_node)
+        header = _nav_header(focus, pick)
+        args = _single_process_args(
+            header, pick, shell_pid, md_path, start_index
+        )
+        payload = "\n".join(lines) + "\n"
+        try:
+            completed = subprocess.run(
+                args, input=payload, text=True, stdout=subprocess.PIPE
+            )
+        except OSError as exc:
+            raise FzfError("无法启动 fzf：{0}".format(exc))
+
+        result = _read_result(result_path)
+        if result is None:
+            if completed.returncode in (0, 1, 130):
+                return None
+            raise FzfError("fzf 异常退出（代码 {0}）".format(completed.returncode))
+
+        action = result.get("action")
+        if action == "quit":
+            return None
+        if action == "pick":
+            return result.get("command")
+        if action == "read":
+            node = navigation.find_node(root, str(result.get("node") or ""))
+            if node is not None:
+                _render(console, node)
+            continue
+        if action == "search":
+            current = navigation.find_node(root, str(result.get("node") or ""))
+            found = _search(root, current)
+            if found is not None:
+                expanded = set()
+                focus = found.parent if found.parent is not None else root
+                if focus.kind == "root":
+                    focus = root
+                state.save_state(
+                    path, root, expanded, found.id, md_hash, focus
+                )
+            continue
+        # Unknown payload: return to the loop with the current saved state.
+        continue
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="help",
@@ -361,6 +720,18 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="帮助 Markdown 文件路径（默认使用程序目录下的 help.md）",
     )
+    parser.add_argument(
+        "--legacy",
+        action="store_true",
+        help="强制使用“每次操作重启 fzf”的兼容模式",
+    )
+    parser.add_argument(
+        "--fzf-action",
+        choices=FZF_ACTION_KEYS,
+        default=None,
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument("--node", default="", help=argparse.SUPPRESS)
     return parser
 
 
@@ -398,17 +769,55 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 1
 
     md_hash = hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+    if args.fzf_action:
+        return _handle_fzf_action(
+            root,
+            md_hash,
+            shell_pid,
+            args.pick,
+            args.fzf_action,
+            args.node,
+        )
+
     # In --pick mode every UI/diagnostic must stay off stdout.
     console = Console(file=sys.stderr if args.pick else sys.stdout)
+    version = _fzf_version()
+    use_single = not args.legacy and _supports_single_process(version)
 
     try:
-        command = _run_navigation(
-            root=root,
-            md_hash=md_hash,
-            shell_pid=shell_pid,
-            console=console,
-            pick=args.pick,
-        )
+        if use_single:
+            try:
+                command = _run_navigation_reload(
+                    root=root,
+                    md_hash=md_hash,
+                    shell_pid=shell_pid,
+                    console=console,
+                    pick=args.pick,
+                    md_path=md_path,
+                )
+            except FzfError as exc:
+                # A version may advertise transform() but still fail in an
+                # unusual build/terminal.  Keep the tool usable.
+                print(
+                    "单进程 fzf 模式失败，回退到兼容模式：{0}".format(exc),
+                    file=sys.stderr,
+                )
+                command = _run_navigation(
+                    root=root,
+                    md_hash=md_hash,
+                    shell_pid=shell_pid,
+                    console=console,
+                    pick=args.pick,
+                )
+        else:
+            command = _run_navigation(
+                root=root,
+                md_hash=md_hash,
+                shell_pid=shell_pid,
+                console=console,
+                pick=args.pick,
+            )
     except FzfError as exc:
         print(str(exc), file=sys.stderr)
         return 127

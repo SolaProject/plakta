@@ -52,6 +52,7 @@ help        # 浏览
 help                 # 浏览
 help --pick          # 命令选择模式（通常由 Ctrl+G 调用）
 help --reset         # 重置当前 Shell 的浏览位置
+help --legacy        # 强制使用重启 fzf 的兼容模式
 ```
 
 快捷键：
@@ -80,7 +81,17 @@ help --reset         # 重置当前 Shell 的浏览位置
 
 > 注意：Ctrl+G 插入依赖 `~/.bashrc` 中 `source .../shell/help.bash`，且需要 Bash 4+（Ubuntu 24.04 为 Bash 5）。直接运行 `help --pick` 只会把命令打印到 stdout，这是正常行为。
 
-正文通过 Rich 直接打印到终端，而不是 fzf 预览区，因此可以用终端原生鼠标选择复制。在 tmux 中如被鼠标模式接管，按住 Shift 拖选。fzf 使用内联窗口（95% 高度）而不是 alternate screen，切换界面时不会闪回原始终端；由于每次操作仍会重新启动 fzf，列表会有一次重绘，目前无法在旧版 fzf 上做到完全无闪烁。
+正文通过 Rich 直接打印到终端，而不是 fzf 预览区，因此可以用终端原生鼠标选择复制。在 tmux 中如被鼠标模式接管，按住 Shift 拖选。
+
+### fzf 版本与刷新模式
+
+程序启动时检测 `fzf --version`：
+
+- **fzf ≥ 0.45**：使用单进程模式。按键通过 fzf 的 `transform` 调用 Python helper 计算新的可见节点，再由 `reload-sync + pos` 原地刷新。进入分类、展开/折叠、返回上级都不会退出 fzf，因此导航过程中没有重绘闪烁。
+- **fzf < 0.45**（例如 Ubuntu 24.04 apt 的 0.44.1）：自动回退到“每次操作重新启动 fzf”的兼容模式。使用 `--height=95%` 避免 alternate screen 闪回，但列表仍会重绘一次。
+- 可用 `help --legacy` 强制使用兼容模式。
+
+阅读正文和 Ctrl+S 搜索仍会退出 fzf，这是为了让正文显示在正常终端区域、支持原生鼠标复制；阅读/搜索返回导航时会重新进入 fzf。
 
 ## 命令标记
 

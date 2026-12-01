@@ -24,7 +24,7 @@ from .navigation import (
     first_selectable,
     is_descendant,
     resolve_focus,
-    reveal,
+    reveal_under,
     visible_nodes,
 )
 from .parser import Node
@@ -49,6 +49,23 @@ def state_filename(shell_pid: Optional[object]) -> str:
 
 def state_path(shell_pid: Optional[object]) -> Path:
     return cache_dir() / state_filename(shell_pid)
+
+
+def _session_key(shell_pid: Optional[object]) -> str:
+    name = state_filename(shell_pid)
+    if name.startswith("state-") and name.endswith(".json"):
+        return name[len("state-") : -len(".json")]
+    return "default"
+
+
+def session_list_path(shell_pid: Optional[object]) -> Path:
+    """Candidate list written by the transform helper for reload-sync."""
+    return cache_dir() / "nav-{0}.list".format(_session_key(shell_pid))
+
+
+def session_result_path(shell_pid: Optional[object]) -> Path:
+    """One-shot result file used by the single-process fzf mode."""
+    return cache_dir() / "nav-{0}.result.json".format(_session_key(shell_pid))
 
 
 def load_state(
@@ -79,7 +96,7 @@ def load_state(
             cursor_node = restored
 
     if cursor_node is not None:
-        reveal(cursor_node, expanded)
+        reveal_under(cursor_node, focus, expanded)
     else:
         cursor_node = first_selectable(root, focus)
 
