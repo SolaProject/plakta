@@ -1,7 +1,14 @@
-# Source this file from ~/.bashrc:
-#   source /opt/server-help/shell/help.bash
+# Source this file from ~/.bashrc, or try it without installing:
+#   source /path/to/helpme/shell/help.bash
+#
+# SERVER_HELP_HOME can override the install directory.  When unset, it is
+# derived from this file's location, so a git checkout works in place.
 
-: "${SERVER_HELP_HOME:=/opt/server-help}"
+if [[ -z "${SERVER_HELP_HOME:-}" ]]; then
+    _help_script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+    SERVER_HELP_HOME=$(cd -- "$_help_script_dir/.." && pwd)
+    unset _help_script_dir
+fi
 
 help() {
     "$SERVER_HELP_HOME/.venv/bin/python" "$SERVER_HELP_HOME/help.py" "$@"
@@ -22,4 +29,7 @@ _help_widget() {
     fi
 }
 
-bind -x '"\C-g": _help_widget'
+# bind only makes sense in an interactive shell.
+if [[ $- == *i* ]]; then
+    bind -x '"\C-g": _help_widget'
+fi

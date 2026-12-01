@@ -131,6 +131,10 @@ the command replaces the current Readline line and is not executed. macOS's
 system Bash 3.2 does not honor the assignment, but that is not the target
 environment. Directly running `help --pick` only prints the command.
 
+`SERVER_HELP_HOME` is optional: if unset, `shell/help.bash` derives the repo
+root from `BASH_SOURCE`, so `source /path/to/helpme/shell/help.bash` works
+without installing to `/opt`. `bind` is registered only for interactive shells.
+
 ## Commands
 
 ```bash

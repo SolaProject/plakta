@@ -29,6 +29,23 @@ source /opt/server-help/shell/help.bash
 
 重新登录或执行 `source ~/.bashrc` 后即可使用。`help` 是 Shell 函数，会覆盖 Bash 内置的 `help`；如需内置帮助可用 `builtin help`。
 
+### 不安装，直接在仓库目录试用
+
+```bash
+cd /path/to/helpme
+.venv/bin/pip install -r requirements.txt   # 已有 .venv 时按需执行
+source shell/help.bash
+```
+
+脚本会根据自身位置自动推导 `SERVER_HELP_HOME`，不需要先复制到 `/opt/server-help`。然后：
+
+```bash
+help        # 浏览
+# 按 Ctrl+G  # 命令选择器；选中后命令进入当前输入行，不自动执行
+```
+
+试用 `--pick` 只能看到命令被打印，这是正常的；要“填入输入行”必须通过 Ctrl+G 这个 Readline Widget。Ctrl+G 插入需要 Bash 4+；Ubuntu 24.04 自带 Bash 5。macOS 自带的 Bash 3.2 不支持刷新 Readline 行，请改用 Bash 5（如 `/opt/homebrew/bin/bash`）或在 Ubuntu 上测试。
+
 ## 使用
 
 ```bash
