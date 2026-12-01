@@ -207,7 +207,9 @@ class Tui:
             # entries are nested below them.
             return "⬩"
         if node.kind == "entry" and node.command:
-            return "$"
+            # Leading space compensates for the wider ⬩ glyph so command and
+            # non-command titles start at a similar visual column.
+            return " $"
         return "⬩"
 
     def _visible(self) -> List[Tuple[Node, int]]:

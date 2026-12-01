@@ -58,7 +58,7 @@ class TuiLogicTests(unittest.TestCase):
         self.assertEqual(self.app._node_icon(category), "▶")
         self.app.expanded.add(category.id)
         self.assertEqual(self.app._node_icon(category), "▼")
-        self.assertEqual(self.app._node_icon(command_entry), "$")
+        self.assertEqual(self.app._node_icon(command_entry), " $")
         self.assertEqual(self.app._node_icon(info_entry), "⬩")
 
         empty_group_root = parse_markdown(CONFIG)
