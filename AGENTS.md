@@ -2,12 +2,12 @@
 
 `helpme` is a lightweight, SSH-friendly interactive help browser for a Linux
 server. It is a **single-file** Python program (`help.py`) with PEP 723 inline
-dependencies, run through `uv run --script`. It uses a single Markdown file and
-an in-memory **two-pane curses TUI**: a heading tree on the left and a live
-Markdown rendering of the selected category on the right. The command is
-`helpme` (not Bash's built-in `help`). Pressing Enter on a command prints it to
-stdout; the Ctrl+G Readline widget captures that stdout and inserts it into the
-shell input buffer.
+dependencies, run through `uv run --script`. It loads one or more Markdown
+files and renders them in an in-memory **two-pane curses TUI**: a heading tree
+on the left and a live Markdown rendering of the selected category on the right.
+The command is `helpme` (not Bash's built-in `help`). Pressing Enter on a command
+prints it to stdout; the Ctrl+G Readline widget captures that stdout and inserts
+it into the shell input buffer.
 
 ## Target environment
 
@@ -32,8 +32,8 @@ a Python package or per-key external helper.
 
 ## Non-negotiable behaviors
 
-- Configured Markdown files are read exactly once per process; never re-read
-  them on key presses.
+- Configured Markdown files are read at startup and re-read only after the
+  explicit `e` editor flow; never re-read them on ordinary key presses.
 - Parsing stays in memory. The optional pickle cache is only a startup speedup.
 - Enter on a command writes **only** that command to stdout. All UI/diagnostics go to stderr; never execute the command.
 - A normal `helpme` process cannot modify the parent shell's Readline buffer. Command insertion only works through Ctrl+G, whose widget captures stdout.
@@ -114,6 +114,9 @@ The UI is a persistent two-pane browser, not a focused drill-down:
   and moves the command selection.
 - Tab switches focus. Ctrl+T toggles mouse capture so native terminal
   selection remains available. Esc exits.
+- `e` in either pane edits the Markdown file that owns the current outline
+  selection (left focus) or preview content (right focus). It never edits
+  `help.example.md` by default or assumes the first configured file.
 - Ctrl+S enters a lightweight search state in the bottom status bar. The scope
   is fixed when search starts: left focus searches all headings, right focus
   searches the current page's full rendered content. Results replace the
@@ -182,6 +185,34 @@ The UI is a persistent two-pane browser, not a focused drill-down:
   leaves mouse reporting enabled so wheel scrolling keeps working; use Ctrl+T
   for native copy. Only a genuinely solitary ESC exits.
 
+## External editing
+
+`e` must resolve the owning file through the node's document wrapper
+(`is_document` + `source_path`), not by list order. `parse_markdown_documents()`
+stores the absolute source path on each wrapper; helper functions
+`document_node()`, `node_locator()` and `find_node_by_locator()` use that
+metadata for edits and position restoration.
+
+- Editor command: `$EDITOR` split with `shlex.split`; empty/unset falls back to
+  `vim`. The document path is appended as the final argument. For Vim-family
+  editors (`vim`, `vi`, `nvim`, `view`, etc.), insert `+<1-based source line>`
+  before the path so the editor opens at the selected heading/command line.
+  Other editors receive only the path.
+- Before launching, save state, `curses.def_prog_mode()`, disable mouse, undo
+  raw mode, and `curses.endwin()`. After the editor exits (including launch or
+  nonzero-exit failures), always `curses.reset_prog_mode()`/reinitialize,
+  restore raw/keypad/colors/mouse, clear and refresh. Never leave the terminal
+  in curses mode or skip the resume path.
+- After the editor exits, re-read all configured files, reparse with
+  `parse_markdown_documents`, update `md_hash`, and rebuild the tree. Do not
+  reuse the old parsed tree.
+- Preserve pane focus, mapped expansion IDs, cursor, content node, selected
+  command, scroll and left offset. Locate nodes by source path plus relative
+  `(kind, title)` path. If a renamed heading no longer matches, fall back to
+  that file's document wrapper (its top-level outline node).
+- Editing never executes commands, formats Markdown, or closes the TUI. Errors
+  are reported in `notice` and the old tree stays usable.
+
 ## Rendering gotchas
 
 `clean_markdown()` must not use `\s` around the marker regex: it eats the
@@ -225,7 +256,7 @@ its content and PageUp/PageDown scroll it. Enter shows a notice.
 - The saved cursor is always a heading. `command` is validated against the
   right pane's command list on load; a stale command falls back to the first
   visible command or None.
-- Tree cache: `~/.cache/server-help/tree-v4-<sha1>.pickle`, keyed by the
+- Tree cache: `~/.cache/server-help/tree-v5-<sha1>.pickle`, keyed by the
   ordered document paths and contents. It stores the whole `Node` tree with
   pickle (local user-owned cache only). Corrupt/stale caches fall back to
   `parse_markdown_documents`.
@@ -301,6 +332,14 @@ for `docker system prune`.
 - Ctrl+A expands all outline levels; Ctrl+E collapses to top-level nodes and
   moves a hidden cursor to its nearest visible parent. Ctrl+R restores the
   startup outline depth without changing pane focus or right-pane state.
+- Press `e` on a category in one of several files and confirm `$EDITOR` opens
+  that exact file at the category's source line (for Vim-family editors). Repeat
+  from the right pane and confirm it opens at the selected command line.
+  Save a new heading/command, exit, and verify the tree/preview reparse while
+  focus, expansion, cursor, command and scroll are preserved where possible.
+  Rename the selected heading and confirm the cursor falls back to that file's
+  top-level wrapper. Unset `$EDITOR` and confirm `vim` is used; simulate a
+  missing editor and confirm the TUI resumes with an error notice.
 - Tab moves focus; the focused pane has an accent border and `●`. Right pane
   Up/Down skips notes/group labels and selects only `<!-- cmd -->` entries.
   PageUp/PageDown, Home/End and the wheel scroll without changing selection.

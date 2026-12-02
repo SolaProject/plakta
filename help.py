@@ -16,12 +16,14 @@ import locale
 import os
 import pickle
 import re
+import shlex
+import subprocess
 import sys
 import tempfile
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from markdown_it import MarkdownIt
 
@@ -65,6 +67,7 @@ class Node:
     content: str = ""
     own_content: str = ""
     is_document: bool = False
+    source_path: Optional[str] = None
 
     def add_child(self, child: "Node") -> "Node":
         child.parent = self
@@ -320,16 +323,20 @@ def _own_content_range(node: Node, lines: List[str]) -> str:
     ).strip()
 
 
-def parse_markdown_documents(documents: Sequence[Tuple[str, str]]) -> Node:
+def parse_markdown_documents(
+    documents: Sequence[Tuple[str, str]],
+    source_paths: Optional[Sequence[Optional[str]]] = None,
+) -> Node:
     """Build a tree where every document is its own top-level category.
 
     ``documents`` is a sequence of ``(fallback_title, text)`` pairs.  The first
     ``#`` heading wins; otherwise the caller-provided fallback (normally the
     file stem) is used.  Content is parsed independently per document, so
-    identical headings in different files never merge.
+    identical headings in different files never merge.  ``source_paths`` keeps
+    each wrapper bound to the file it came from for editing and reloads.
     """
     root = Node(kind="root", title="帮助")
-    for fallback_title, text in documents:
+    for index, (fallback_title, text) in enumerate(documents):
         lines = text.split("\n")
         # Skip leading blank lines so the node's source start still lines up
         # with the rendered content's token line numbers.
@@ -337,6 +344,11 @@ def parse_markdown_documents(documents: Sequence[Tuple[str, str]]) -> Node:
             (index for index, line in enumerate(lines) if line.strip()), 0
         )
         document_root = parse_markdown(text)
+        source_path = None
+        if source_paths is not None and index < len(source_paths):
+            source_path = source_paths[index]
+            if source_path is not None:
+                source_path = str(source_path)
         category = Node(
             kind="category",
             title=_first_h1_title(text) or fallback_title,
@@ -344,6 +356,7 @@ def parse_markdown_documents(documents: Sequence[Tuple[str, str]]) -> Node:
             end=len(lines),
             content="\n".join(lines[start:]).strip(),
             is_document=True,
+            source_path=source_path,
         )
         for child in document_root.children:
             category.add_child(child)
@@ -351,6 +364,66 @@ def parse_markdown_documents(documents: Sequence[Tuple[str, str]]) -> Node:
         root.add_child(category)
     _assign_ids(root)
     return root
+
+
+def document_node(node: Optional[Node]) -> Optional[Node]:
+    """Return the document wrapper containing node, if any."""
+    current = node
+    while current is not None:
+        if current.is_document:
+            return current
+        current = current.parent
+    return None
+
+
+def document_source_path(node: Optional[Node]) -> Optional[str]:
+    document = document_node(node)
+    return document.source_path if document is not None else None
+
+
+def node_locator(node: Optional[Node]) -> Tuple[Optional[str], Tuple[Tuple[str, str], ...]]:
+    """Identify a node by source file plus its relative title path."""
+    document = document_node(node)
+    if document is None or node is None:
+        return None, ()
+    path: List[Tuple[str, str]] = []
+    current: Optional[Node] = node
+    while current is not None and current is not document:
+        path.append((current.kind, current.title))
+        current = current.parent
+    path.reverse()
+    return document.source_path, tuple(path)
+
+
+def find_document_by_source(root: Node, source_path: Optional[str]) -> Optional[Node]:
+    if not source_path:
+        return None
+    for child in root.children:
+        if child.is_document and child.source_path == source_path:
+            return child
+    return None
+
+
+def find_node_by_locator(
+    root: Node, locator: Tuple[Optional[str], Tuple[Tuple[str, str], ...]]
+) -> Optional[Node]:
+    source_path, path = locator
+    current = find_document_by_source(root, source_path)
+    if current is None:
+        return None
+    for kind, title in path:
+        match = next(
+            (
+                child
+                for child in current.children
+                if child.kind == kind and child.title == title
+            ),
+            None,
+        )
+        if match is None:
+            return None
+        current = match
+    return current
 
 
 def iter_nodes(root: Node) -> Iterable[Node]:
@@ -1361,7 +1434,8 @@ only between output commands.
 
 Ctrl+S turns the bottom status row into a scoped search input.  Results replace
 only the searched pane; the layout and the other pane stay visible.  Esc
-restores the pre-search snapshot.
+restores the pre-search snapshot.  `e` suspends curses, edits the current
+document in `$EDITOR`, then reparses it and restores the browse position.
 """
 
 
@@ -1375,7 +1449,7 @@ from typing import List, Optional, Set, Tuple
 
 
 HEADER_HINT = (
-    "Tab 焦点  Ctrl+S 搜索  Ctrl+R 重置大纲  "
+    "Tab 焦点  e 编辑  Ctrl+S 搜索  Ctrl+R 重置大纲  "
     "Ctrl+A 展开全部  Ctrl+E 折叠全部  Ctrl+T 鼠标  Esc 退出"
 )
 # Some Python curses builds (notably macOS) expose button 4 but omit button 5.
@@ -1422,6 +1496,47 @@ EXT_MOUSE_RE = re.compile(r"^\[(\d+);(\d+);(\d+)M$")
 EXT_MOUSE_FIND_RE = re.compile(r"\[(\d+);(\d+);(\d+)M")
 
 
+def editor_argv() -> List[str]:
+    """Return the configured editor command, defaulting to vim."""
+    raw = os.environ.get("EDITOR", "")
+    try:
+        parts = shlex.split(raw) if raw.strip() else []
+    except ValueError:
+        parts = []
+    return parts or ["vim"]
+
+
+# Editors that accept the vim-style "+LINE file" argument.  Match by basename
+# so paths such as /usr/bin/vim or /opt/homebrew/bin/nvim work too.
+VIM_EDITOR_NAMES = {
+    "gvim",
+    "gview",
+    "mvim",
+    "nvim",
+    "rgvim",
+    "rgview",
+    "vi",
+    "view",
+    "vim",
+}
+
+
+def editor_supports_line(program: str) -> bool:
+    name = os.path.basename(program).lower()
+    if name.endswith(".exe"):
+        name = name[:-4]
+    return name in VIM_EDITOR_NAMES
+
+
+def editor_argv_for(path: str, line: Optional[int] = None) -> List[str]:
+    """Build an editor command, adding a line argument for Vim-family editors."""
+    argv = editor_argv()
+    if line is not None and editor_supports_line(argv[0]):
+        argv.append("+{0}".format(max(1, int(line))))
+    argv.append(path)
+    return argv
+
+
 @dataclass
 class Layout:
     height: int
@@ -1458,16 +1573,30 @@ class SearchSnapshot:
     notice: str
 
 
+@dataclass
+class EditSnapshot:
+    cursor_id: Optional[str]
+    expanded: Set[str]
+    pane: str
+    command: Optional[str]
+    scroll: int
+    left_offset: int
+    content_node_id: Optional[str]
+    content_detached: bool
+
+
 class Tui:
     def __init__(
         self,
         root: Node,
         state_path,
         md_hash: str,
+        reload_documents: Optional[Callable[[], Tuple[Node, str]]] = None,
     ):
         self.root = root
         self.state_path = state_path
         self.md_hash = md_hash
+        self.reload_documents = reload_documents
 
         saved = load_state(state_path, root, md_hash)
         self.expanded = saved.expanded
@@ -2392,6 +2521,9 @@ class Tui:
         if key == "\x05":  # Ctrl+E
             self._collapse_all_outline()
             return None
+        if key == "e":
+            self._edit_current_document()
+            return None
         if self.pane == "left":
             return self._handle_left(key)
         return self._handle_right(key)
@@ -2695,6 +2827,221 @@ class Tui:
     def _content_edge(self, offset: int) -> None:
         self.scroll_offset = 0 if offset == 0 else self._max_scroll()
         self.notice = ""
+        self._save()
+
+    # ---------------------------------------------------------------- editing
+
+    def _suspend_ui(self) -> None:
+        """Return the terminal to normal mode before an external editor runs."""
+        try:
+            curses.def_prog_mode()
+        except (curses.error, AttributeError):
+            pass
+        try:
+            curses.mousemask(0)
+        except (curses.error, AttributeError):
+            pass
+        self._write_tty(MOUSE_DISABLE_SEQUENCE)
+        try:
+            curses.flushinp()
+        except curses.error:
+            pass
+        try:
+            curses.noraw()
+            curses.echo()
+        except curses.error:
+            pass
+        try:
+            curses.endwin()
+        except curses.error:
+            pass
+
+    def _resume_ui(self) -> None:
+        """Re-enter curses after the editor exits, even on editor failure."""
+        restored = False
+        try:
+            curses.reset_prog_mode()
+            restored = True
+        except (curses.error, AttributeError):
+            pass
+        if self.stdscr is None or not restored:
+            try:
+                self.stdscr = curses.initscr()
+            except curses.error:
+                return
+        try:
+            curses.noecho()
+            curses.raw()
+            self.stdscr.keypad(True)
+            try:
+                curses.curs_set(0)
+            except curses.error:
+                pass
+            self._init_colors()
+            self._apply_mouse()
+            self.content_width = -1
+            self.stdscr.clear()
+            self.stdscr.refresh()
+        except curses.error:
+            pass
+
+    def _snapshot_for_edit(self) -> EditSnapshot:
+        self._ensure_content()
+        return EditSnapshot(
+            cursor_id=self.cursor_id,
+            expanded=set(self.expanded),
+            pane=self.pane,
+            command=self.selected_command_id,
+            scroll=self.scroll_offset,
+            left_offset=self.left_offset,
+            content_node_id=self.content_node_id,
+            content_detached=self._content_detached,
+        )
+
+    def _restore_after_edit(
+        self, snapshot: EditSnapshot, new_root: Node, new_hash: str
+    ) -> None:
+        old_root = self.root
+        old_cursor = find_node(old_root, snapshot.cursor_id)
+        old_content = find_node(old_root, snapshot.content_node_id)
+        old_command = find_node(old_root, snapshot.command)
+        old_expanded = [
+            find_node(old_root, node_id) for node_id in snapshot.expanded
+        ]
+
+        new_cursor = find_node_by_locator(new_root, node_locator(old_cursor))
+        if new_cursor is None:
+            old_document = document_node(old_cursor)
+            new_cursor = find_document_by_source(
+                new_root,
+                old_document.source_path if old_document is not None else None,
+            )
+        if new_cursor is None or new_cursor.kind not in HEADING_KINDS:
+            new_cursor = next(
+                (
+                    node
+                    for node in new_root.walk()
+                    if node.kind in HEADING_KINDS
+                ),
+                None,
+            )
+
+        expanded: Set[str] = set()
+        for old_node in old_expanded:
+            if old_node is None:
+                continue
+            restored = find_node_by_locator(new_root, node_locator(old_node))
+            if restored is not None and restored.kind in HEADING_KINDS:
+                expanded.add(restored.id)
+
+        new_command = find_node_by_locator(new_root, node_locator(old_command))
+        if (
+            (new_command is None or not new_command.command)
+            and old_command is not None
+            and old_command.command
+        ):
+            # A renamed entry path no longer matches; keep the same command
+            # text when it still exists in the same source document.
+            old_document = document_node(old_command)
+            new_document = find_document_by_source(
+                new_root,
+                old_document.source_path if old_document is not None else None,
+            )
+            if new_document is not None:
+                new_command = next(
+                    (
+                        node
+                        for node in new_document.walk()
+                        if node.command == old_command.command
+                    ),
+                    None,
+                )
+        if new_command is None or not new_command.command:
+            new_command = None
+
+        if snapshot.content_detached:
+            new_content = find_node_by_locator(
+                new_root, node_locator(old_content)
+            )
+            if new_content is None or new_content.kind not in HEADING_KINDS:
+                new_content = new_cursor
+        else:
+            new_content = new_cursor
+
+        if new_cursor is not None:
+            reveal(new_cursor, expanded)
+
+        self.root = new_root
+        self.md_hash = new_hash
+        self.expanded = expanded
+        self.cursor_id = new_cursor.id if new_cursor is not None else None
+        self.content_node_id = (
+            new_content.id if new_content is not None else None
+        )
+        self._content_detached = snapshot.content_detached
+        self.selected_command_id = (
+            new_command.id if new_command is not None else None
+        )
+        self.pane = snapshot.pane if snapshot.pane in ("left", "right") else "left"
+        self.scroll_offset = snapshot.scroll
+        self.left_offset = snapshot.left_offset
+        self.content_width = -1
+        self._ensure_valid_cursor()
+        self._ensure_content()
+        self._clamp_scroll()
+        self._ensure_left_visible()
+
+    def _edit_current_document(self) -> None:
+        node = self._content_node() if self.pane == "right" else self._selected_node()
+        document = document_node(node)
+        source_path = document.source_path if document is not None else None
+        if not source_path:
+            self.notice = "当前内容没有关联的 Markdown 文件"
+            return
+        if self.reload_documents is None:
+            self.notice = "当前会话未配置文档重新加载"
+            return
+
+        target_line = node.start + 1 if node is not None else None
+        if self.pane == "right" and self.selected_command_id:
+            command_node = find_node(self.root, self.selected_command_id)
+            if (
+                command_node is not None
+                and command_node.command
+                and document_node(command_node) is document
+            ):
+                target_line = command_node.start + 1
+
+        snapshot = self._snapshot_for_edit()
+        argv = editor_argv_for(source_path, target_line)
+        self._save()
+        self._suspend_ui()
+        result = None
+        error: Optional[BaseException] = None
+        try:
+            result = subprocess.run(argv, check=False)
+        except (OSError, ValueError) as exc:
+            error = exc
+        finally:
+            self._resume_ui()
+
+        if error is not None:
+            self.notice = "无法启动编辑器 {0}：{1}".format(argv[0], error)
+            return
+
+        try:
+            new_root, new_hash = self.reload_documents()
+        except Exception as exc:
+            self.notice = "编辑后重新加载失败：{0}".format(exc)
+            return
+
+        self._restore_after_edit(snapshot, new_root, new_hash)
+        if result is not None and result.returncode:
+            self.notice = "编辑器退出状态 {0}；已重新加载：{1}".format(
+                result.returncode, source_path
+            )
+        else:
+            self.notice = "已重新加载：{0}".format(source_path)
         self._save()
 
     # ---------------------------------------------------------------- search
@@ -3228,8 +3575,9 @@ def run(
     root: Node,
     state_path,
     md_hash: str,
+    reload_documents: Optional[Callable[[], Tuple[Node, str]]] = None,
 ) -> Optional[str]:
-    return Tui(root, state_path, md_hash).run()
+    return Tui(root, state_path, md_hash, reload_documents=reload_documents).run()
 
 
 # ---------- CLI ----------
@@ -3245,7 +3593,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional, Sequence
 
-TREE_CACHE_VERSION = 4
+TREE_CACHE_VERSION = 5
 DEFAULT_MD_NAME = "help.example.md"
 
 
@@ -3330,9 +3678,22 @@ def _load_documents_tree(
     if cached is not None:
         return cached
     specs = [(path.stem, text) for path, text in documents]
-    root = parse_markdown_documents(specs)
+    source_paths = [
+        str(path.expanduser().resolve()) for path, _text in documents
+    ]
+    root = parse_markdown_documents(specs, source_paths)
     _save_cached_tree(md_hash, root)
     return root
+
+
+def _reload_documents(
+    paths: Sequence[Path],
+) -> Tuple[Node, str]:
+    documents = _read_documents(paths)
+    if documents is None:
+        raise OSError("无法重新读取帮助文件")
+    md_hash = _documents_hash(documents)
+    return _load_documents_tree(documents, md_hash), md_hash
 
 
 def _read_documents(
@@ -3426,6 +3787,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             root=root,
             state_path=state_path(shell_pid),
             md_hash=md_hash,
+            reload_documents=lambda: _reload_documents(md_paths),
         )
     except KeyboardInterrupt:
         return 130

@@ -87,6 +87,7 @@ export SERVER_HELP_FILES="docs/server.md:docs/mac.md"
 | Ctrl+A | 展开全部大纲 | 展开全部大纲 |
 | Ctrl+E | 折叠全部大纲 | 折叠全部大纲 |
 | Tab | 切换到右侧 | 切换到左侧 |
+| e | 编辑当前分类所属的 Markdown 文件 | 编辑当前预览内容所属的 Markdown 文件 |
 | Enter | 切换到右侧预览栏 | 输出当前命令到标准输出 |
 | Backspace | 返回上级分类 | 返回左侧导航 |
 | PageUp / PageDown | 滚动分类列表 | 滚动右侧内容 |
@@ -140,13 +141,29 @@ export SERVER_HELP_FILES="docs/server.md:docs/mac.md"
 
 `help.example.md` 末尾有一个 **Markdown 渲染测试** 分类，集中展示这些元素，方便检查不同终端宽度下的显示效果；不需要时可以整块删除。
 
-程序启动时读取并解析一次 Markdown；同一次运行中切换界面不会重新读取文件。解析结果还会缓存到：
+程序启动时读取并解析一次 Markdown；同一次运行中切换界面不会重新读取文件，只有按 `e` 完成外部编辑后才会重新读取并解析。解析结果还会缓存到：
 
 ```text
-~/.cache/server-help/tree-v3-<文档路径与内容的 sha1>.pickle
+~/.cache/server-help/tree-v5-<文档路径与内容的 sha1>.pickle
 ```
 
 文档内容或路径顺序变化时缓存自动失效；缓存损坏时回退到正常解析。缓存只影响启动速度，不影响运行中的导航。
+
+## 编辑文档
+
+在大纲栏或预览栏按 `e`，会根据当前选中分类/预览内容找到它所属的 Markdown 文件，并暂停 curses、恢复终端后启动外部编辑器：
+
+- 优先使用 `$EDITOR`；未设置或为空时使用 `vim`。
+- 使用 `vim`、`vi`、`nvim` 等 Vim 系编辑器时，会追加 `+行号` 参数，直接打开到当前分类或右侧选中命令所在行。其他编辑器只接收文件路径。
+- `$EDITOR` 可以包含参数，例如 `export EDITOR="vim -u NONE"`。
+- 编辑器退出后重新读取并解析所有已配置文档，刷新大纲和预览，而不是继续使用旧树。
+- 尽量恢复原焦点、展开状态、选中节点、右侧滚动位置和选中命令。标题被修改导致无法按路径匹配时，回退到该文件对应的顶层目录。
+- 编辑器启动失败或非零退出时会恢复 curses 界面并显示提示；命令不会自动执行，Markdown 也不会被自动格式化。
+
+```bash
+export EDITOR=vim
+helpme
+```
 
 ## 浏览状态
 
@@ -160,7 +177,7 @@ uv run --with markdown-it-py \
   python -m unittest discover -s tests -v
 ```
 
-测试覆盖 Markdown 解析树、命令标记提取、双栏内容渲染、命令选择与滚动分离、分类/页面搜索、搜索状态恢复、缓存、TUI 动作和命令行输出。
+测试覆盖 Markdown 解析树、命令标记提取、多文件加载、外部编辑器调用与重新加载、双栏内容渲染、命令选择与滚动分离、分类/页面搜索、搜索状态恢复、缓存、TUI 动作和命令行输出。
 
 ## 结构
 

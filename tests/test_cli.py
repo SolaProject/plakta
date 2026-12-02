@@ -114,6 +114,9 @@ class DocumentSourceTests(unittest.TestCase):
         self.assertEqual(code, 0)
         root = roots[0]
         self.assertEqual([child.title for child in root.children], ["服务器维护"])
+        self.assertEqual(
+            root.children[0].source_path, str(path.expanduser().resolve())
+        )
         self.assertEqual(root.children[0].children[0].title, "Docker")
         self.assertEqual(root.children[0].children[0].children[0].command, "docker ps")
 
@@ -183,6 +186,24 @@ class DocumentSourceTests(unittest.TestCase):
         code, roots = self._run_main()
         self.assertEqual(code, 0)
         self.assertEqual([child.title for child in roots[0].children], ["相对路径"])
+
+    def test_main_provides_a_reload_callback_for_the_editor(self):
+        path = self._write(
+            "doc.md", "# Old\n\n## Cat\n\n- c: `echo old` <!-- cmd -->\n"
+        )
+        os.environ["SERVER_HELP_FILES"] = str(path)
+        captured = {}
+        with patch("help.run", side_effect=lambda **kwargs: captured.update(kwargs)):
+            code = cli.main(["--shell-pid", "123"])
+        self.assertEqual(code, 0)
+        path.write_text(
+            "# New\n\n## Cat\n\n- c: `echo new` <!-- cmd -->\n",
+            encoding="utf-8",
+        )
+        new_root, _new_hash = captured["reload_documents"]()
+        self.assertEqual([child.title for child in new_root.children], ["New"])
+        commands = [node.command for node in new_root.walk() if node.command]
+        self.assertEqual(commands, ["echo new"])
 
     def test_missing_file_reports_error_without_fallback(self):
         missing = self.root / "missing.md"

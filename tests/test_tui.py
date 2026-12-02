@@ -10,6 +10,8 @@ from help import (
     MOUSE_WHEEL_UP,
     Tui,
     default_expanded,
+    editor_argv,
+    editor_argv_for,
     parse_markdown,
     parse_markdown_documents,
 )
@@ -894,6 +896,213 @@ class TuiLogicTests(unittest.TestCase):
         self.assertEqual(restored.selected_command_id, command)
         self.assertEqual(restored.scroll_offset, scroll)
         self.assertEqual(restored.pane, "right")
+
+
+class EditFeatureTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        env = patch.dict(os.environ, {"XDG_CACHE_HOME": self.tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def _write(self, name, text):
+        path = os.path.join(self.tmp.name, name)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        return path
+
+    def _root(self, documents):
+        paths = [self._write(name, text) for name, text in documents]
+        root = parse_markdown_documents(
+            [(os.path.splitext(name)[0], text) for name, text in documents],
+            paths,
+        )
+        return root, paths
+
+    def _app(self, documents):
+        root, paths = self._root(documents)
+
+        def reload_documents():
+            texts = []
+            for path in paths:
+                with open(path, encoding="utf-8") as handle:
+                    texts.append(handle.read())
+            new_root = parse_markdown_documents(
+                [
+                    (os.path.splitext(os.path.basename(path))[0], text)
+                    for path, text in zip(paths, texts)
+                ],
+                paths,
+            )
+            return new_root, "edited-hash"
+
+        app = Tui(root, state.state_path("123"), "hash", reload_documents)
+        app._ensure_content()
+        return app, root, paths
+
+    def test_editor_defaults_to_vim_and_honors_editor(self):
+        with patch.dict(os.environ, {"EDITOR": ""}):
+            self.assertEqual(editor_argv(), ["vim"])
+        with patch.dict(os.environ, {"EDITOR": "nano -w"}):
+            self.assertEqual(editor_argv(), ["nano", "-w"])
+
+    def test_vim_editors_receive_the_source_line(self):
+        with patch.dict(os.environ, {"EDITOR": "vim -u NONE"}):
+            self.assertEqual(
+                editor_argv_for("/tmp/doc.md", 12),
+                ["vim", "-u", "NONE", "+12", "/tmp/doc.md"],
+            )
+        with patch.dict(os.environ, {"EDITOR": "/usr/bin/nvim"}):
+            self.assertEqual(
+                editor_argv_for("/tmp/doc.md", 3),
+                ["/usr/bin/nvim", "+3", "/tmp/doc.md"],
+            )
+        with patch.dict(os.environ, {"EDITOR": "nano"}):
+            self.assertEqual(
+                editor_argv_for("/tmp/doc.md", 3),
+                ["nano", "/tmp/doc.md"],
+            )
+
+    def test_e_in_outline_opens_the_selected_documents_file(self):
+        app, root, paths = self._app(
+            [
+                ("one.md", "# One\n\n## Cat\n\n- c: `echo one` <!-- cmd -->\n"),
+                ("two.md", "# Two\n\n## Cat\n\n- c: `echo two` <!-- cmd -->\n"),
+            ]
+        )
+        app.cursor_id = root.children[1].children[0].id
+        calls = []
+
+        def fake_run(argv, check=False):
+            calls.append(argv)
+            return type("Result", (), {"returncode": 0})()
+
+        with patch("help.subprocess.run", side_effect=fake_run):
+            with patch.object(app, "_suspend_ui"):
+                with patch.object(app, "_resume_ui"):
+                    app.handle("e")
+
+        self.assertEqual(calls, [["vim", "+3", paths[1]]])
+
+    def test_e_in_preview_opens_the_content_documents_file(self):
+        app, root, paths = self._app(
+            [
+                ("one.md", "# One\n\n## Cat\n\n- c: `echo one` <!-- cmd -->\n"),
+                ("two.md", "# Two\n\n## Cat\n\n- c: `echo two` <!-- cmd -->\n"),
+            ]
+        )
+        app._select_heading(root.children[1])
+        app.pane = "right"
+        calls = []
+
+        def fake_run(argv, check=False):
+            calls.append(argv)
+            return type("Result", (), {"returncode": 0})()
+
+        with patch("help.subprocess.run", side_effect=fake_run):
+            with patch.object(app, "_suspend_ui"):
+                with patch.object(app, "_resume_ui"):
+                    app._edit_current_document()
+
+        self.assertEqual(calls, [["vim", "+5", paths[1]]])
+
+    def test_edit_restores_focus_selection_command_and_expansion(self):
+        text = (
+            "# Doc\n\n## Cat\n\n### Sec\n\n"
+            "- one: `echo one` <!-- cmd -->\n"
+            "- two: `echo two` <!-- cmd -->\n"
+        )
+        app, root, _paths = self._app([("doc.md", text)])
+        document = root.children[0]
+        category = document.children[0]
+        section = category.children[0]
+        app.expanded = {document.id, category.id}
+        app._select_heading(section)
+        app.selected_command_id = app.command_ids[1]
+        app.pane = "right"
+        app.scroll_offset = 0
+        snapshot = app._snapshot_for_edit()
+
+        new_text = text.replace(
+            "- one: `echo one` <!-- cmd -->\n",
+            "- zero: `echo zero` <!-- cmd -->\n"
+            "- one: `echo one` <!-- cmd -->\n",
+        )
+        new_root, _new_paths = self._root([("doc.md", new_text)])
+        app._restore_after_edit(snapshot, new_root, "new-hash")
+
+        new_document = new_root.children[0]
+        new_category = new_document.children[0]
+        self.assertEqual(app.pane, "right")
+        self.assertEqual(app._selected_node().title, "Sec")
+        self.assertIn(new_document.id, app.expanded)
+        self.assertIn(new_category.id, app.expanded)
+        command = next(
+            node
+            for node in new_root.walk()
+            if node.id == app.selected_command_id
+        )
+        self.assertEqual(command.command, "echo two")
+
+    def test_changed_heading_falls_back_to_the_documents_top_level(self):
+        app, root, _paths = self._app(
+            [("doc.md", "# Doc\n\n## Old Cat\n\n- c: `echo old` <!-- cmd -->\n")]
+        )
+        app._select_heading(root.children[0].children[0])
+        snapshot = app._snapshot_for_edit()
+
+        new_root, _new_paths = self._root(
+            [("doc.md", "# Doc\n\n## New Cat\n\n- c: `echo new` <!-- cmd -->\n")]
+        )
+        app._restore_after_edit(snapshot, new_root, "new-hash")
+
+        selected = app._selected_node()
+        self.assertTrue(selected.is_document)
+        self.assertEqual(selected.title, "Doc")
+
+    def test_editor_save_reloads_parsed_content_and_preserves_position(self):
+        old_text = "# Doc\n\n## Cat\n\n- c: `echo old` <!-- cmd -->\n"
+        new_text = (
+            "# Doc\n\n## Cat\n\n"
+            "- c: `echo changed` <!-- cmd -->\n"
+            "- d: `echo extra` <!-- cmd -->\n"
+        )
+        app, root, paths = self._app([("doc.md", old_text)])
+        app._select_heading(root.children[0].children[0])
+        app.pane = "right"
+        snapshot = app._snapshot_for_edit()
+
+        def fake_run(argv, check=False):
+            with open(argv[-1], "w", encoding="utf-8") as handle:
+                handle.write(new_text)
+            return type("Result", (), {"returncode": 0})()
+
+        with patch("help.subprocess.run", side_effect=fake_run):
+            with patch.object(app, "_suspend_ui"):
+                with patch.object(app, "_resume_ui"):
+                    app._edit_current_document()
+
+        self.assertEqual(snapshot.cursor_id, app.cursor_id)
+        self.assertEqual(app.pane, "right")
+        commands = [
+            node.command for node in app.root.walk() if node.command
+        ]
+        self.assertEqual(commands, ["echo changed", "echo extra"])
+        self.assertIsNot(app.root, root)
+
+    def test_editor_failure_still_resumes_and_keeps_the_tree(self):
+        app, root, _paths = self._app(
+            [("doc.md", "# Doc\n\n## Cat\n\n- c: `echo one` <!-- cmd -->\n")]
+        )
+        with patch("help.subprocess.run", side_effect=FileNotFoundError("missing")):
+            with patch.object(app, "_suspend_ui") as suspend:
+                with patch.object(app, "_resume_ui") as resume:
+                    app._edit_current_document()
+        suspend.assert_called_once_with()
+        resume.assert_called_once_with()
+        self.assertIs(app.root, root)
+        self.assertIn("无法启动编辑器", app.notice)
 
 
 if __name__ == "__main__":
