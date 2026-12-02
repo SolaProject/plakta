@@ -1489,6 +1489,9 @@ class Tui:
         self.stdscr = None
         self.mouse_enabled = True
         self._pending_mouse_click: Optional[Tuple[int, int]] = None
+        self._last_click_at: Optional[float] = None
+        self._last_click_x = -1
+        self._last_click_y = -1
 
         self.content_node_id: Optional[str] = None
         self.content_lines: List[ContentLine] = []
@@ -2357,6 +2360,7 @@ class Tui:
     def handle(self, key) -> Optional[str]:
         if key != "\x1b" and key != curses.KEY_MOUSE:
             self._pending_mouse_click = None
+            self._last_click_at = None
         if key == curses.KEY_RESIZE:
             self.content_width = -1
             return None
@@ -2369,8 +2373,7 @@ class Tui:
         if self.mode == "search":
             return self._handle_search(key)
         if key == curses.KEY_MOUSE:
-            self._handle_mouse()
-            return None
+            return self._handle_mouse()
         if key in ("\t", 9):
             self._toggle_pane()
             return None
@@ -2543,6 +2546,22 @@ class Tui:
         # touching its selected command or scroll offset.
         self.pane = "right"
         self.notice = ""
+        self._save()
+
+    def _toggle_outline_node(self, node: Node) -> None:
+        """Double-click a heading with children to expand/collapse it."""
+        has_headings = any(
+            child.kind in HEADING_KINDS for child in node.children
+        )
+        if not has_headings:
+            return
+        if node.id in self.expanded:
+            self.expanded.discard(node.id)
+            self.notice = "已折叠：{0}".format(node.title)
+        else:
+            self.expanded.add(node.id)
+            self.notice = "已展开：{0}".format(node.title)
+        self._ensure_left_visible()
         self._save()
 
     def _collapse_or_parent(self) -> None:
@@ -2831,7 +2850,7 @@ class Tui:
 
     # ---------------------------------------------------------------- mouse
 
-    def _handle_mouse(self) -> None:
+    def _handle_mouse(self) -> Optional[str]:
         try:
             _mouse_id, x, y, _z, bstate = curses.getmouse()
         except curses.error:
@@ -2845,31 +2864,51 @@ class Tui:
         if wheel_up or wheel_down:
             self._pending_mouse_click = None
             self._process_mouse(x, y, wheel_up, wheel_down, False)
-            return
+            return None
         clicked = bool(bstate & MOUSE_CLICKED_EVENTS)
         pressed = bool(bstate & BUTTON1_PRESSED)
         released = bool(bstate & BUTTON1_RELEASED)
         if clicked:
             # ncurses coalesced press+release into a click; the coordinates
             # are the only ones we have.
+            double = bool(
+                bstate & getattr(curses, "BUTTON1_DOUBLE_CLICKED", 0)
+            )
             self._pending_mouse_click = None
-            self._process_mouse(x, y, False, False, True)
-            return
+            return self._process_mouse(
+                x,
+                y,
+                False,
+                False,
+                True,
+                double=double,
+                detect_double=True,
+            )
         if pressed:
             # Focus on press so pane switching always responds, but defer item
             # selection to the release so a drag does not move the selection.
             self._focus_pane_at(x, y)
             self._pending_mouse_click = (x, y)
         if released:
+            result = None
             if self._pending_mouse_click is not None:
                 # Use the press coordinates: Windows Terminal and some
                 # trackpads can report the release one cell away from press.
                 px, py = self._pending_mouse_click
-                self._process_mouse(px, py, False, False, True)
+                result = self._process_mouse(
+                    px, py, False, False, True, detect_double=True
+                )
             self._pending_mouse_click = None
+            return result
         elif not pressed:
             # Any other mouse report (motion/position) cancels a pending click.
             self._pending_mouse_click = None
+        return None
+
+    def _outline_icon_hit(self, x: int, depth: int) -> bool:
+        """True when the click lands on the disclosure icon or its space."""
+        icon_x = self._layout().left_x + 2 + 2 * depth
+        return icon_x <= x <= icon_x + 1
 
     def _focus_pane_at(self, x: int, y: int) -> None:
         """Focus the pane under a mouse press without selecting an item."""
@@ -2892,8 +2931,15 @@ class Tui:
                 self._save()
 
     def _process_mouse(
-        self, x: int, y: int, wheel_up: bool, wheel_down: bool, click: bool
-    ) -> None:
+        self,
+        x: int,
+        y: int,
+        wheel_up: bool,
+        wheel_down: bool,
+        click: bool,
+        double: bool = False,
+        detect_double: bool = False,
+    ) -> Optional[str]:
         layout = self._layout()
         left_area = layout.left_x <= x < layout.left_x + layout.left_w
         right_area = layout.right_x <= x < layout.right_x + layout.right_w
@@ -2903,6 +2949,7 @@ class Tui:
         # terminals report (0, 0) for wheel events; in that case fall back to
         # the focused pane.
         if wheel_up or wheel_down:
+            self._last_click_at = None
             delta = -3 if wheel_up else 3
             if x == 0 and y == 0:
                 target_left = self.pane == "left"
@@ -2931,6 +2978,22 @@ class Tui:
         inside_rows = layout.inner_top <= y <= layout.inner_bottom
 
         if click:
+            is_double = double
+            if detect_double:
+                now = time.monotonic()
+                timed_double = (
+                    self._last_click_at is not None
+                    and now - self._last_click_at <= 0.55
+                    and abs(x - self._last_click_x) <= 1
+                    and abs(y - self._last_click_y) <= 1
+                )
+                is_double = is_double or timed_double
+                self._last_click_at = None if is_double else now
+                self._last_click_x = x
+                self._last_click_y = y
+            else:
+                self._last_click_at = None
+
             if left_area:
                 changed = self.pane != "left"
                 self.pane = "left"
@@ -2940,8 +3003,16 @@ class Tui:
                     visible = self._visible()
                     index = self.left_offset + row
                     if 0 <= index < len(visible):
-                        self._select_heading(visible[index][0])
+                        node, depth = visible[index]
+                        icon_hit = self._outline_icon_hit(x, depth)
+                        self._select_heading(node)
                         selected = True
+                        if icon_hit:
+                            # Single click on the disclosure triangle toggles.
+                            self._toggle_outline_node(node)
+                            self._last_click_at = None
+                        elif is_double:
+                            self._toggle_outline_node(node)
                 self.notice = (
                     "焦点：左侧大纲"
                     if changed and not selected
@@ -2961,12 +3032,17 @@ class Tui:
                         if line.command_id:
                             self.selected_command_id = line.command_id
                             selected = True
+                            if is_double:
+                                # Double-click a command behaves like Enter.
+                                self.notice = ""
+                                return self._insert_selected()
                 self.notice = (
                     "焦点：右侧内容"
                     if changed and not selected
                     else ""
                 )
                 self._save()
+        return None
 
     def _read_escape_sequence(self) -> str:
         """Read the tail of an unrecognized escape sequence.
@@ -3057,7 +3133,11 @@ class Tui:
                     elif final == "m" and self._pending_mouse_click is not None:
                         px, py = self._pending_mouse_click
                         self._pending_mouse_click = None
-                        self._process_mouse(px, py, False, False, True)
+                        result = self._process_mouse(
+                            px, py, False, False, True, detect_double=True
+                        )
+                        if result is not None:
+                            return result
                 for match in EXT_MOUSE_FIND_RE.finditer(sequence):
                     code = int(match.group(1))
                     x = int(match.group(2)) - 1
@@ -3074,7 +3154,11 @@ class Tui:
                             if abs(x - px) > 2 or abs(y - py) > 2:
                                 self._pending_mouse_click = None
                     elif (base & 3) == 0:
-                        self._process_mouse(x, y, False, False, True)
+                        result = self._process_mouse(
+                            x, y, False, False, True, detect_double=True
+                        )
+                        if result is not None:
+                            return result
                 # Classic X10 / UTF-8 mouse: ESC [ M Cb Cx Cy.  Curses decodes
                 # this on most builds, but Windows Terminal + WSL + SSH can
                 # deliver it raw.
@@ -3091,7 +3175,11 @@ class Tui:
                     elif base & 32:
                         self._pending_mouse_click = None
                     elif (base & 3) == 0:
-                        self._process_mouse(x, y, False, False, True)
+                        result = self._process_mouse(
+                            x, y, False, False, True, detect_double=True
+                        )
+                        if result is not None:
+                            return result
             # Unknown sequences are deliberately ignored rather than quitting.
             return None
 

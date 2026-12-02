@@ -167,9 +167,12 @@ The UI is a persistent two-pane browser, not a focused drill-down:
   `BUTTON4_PRESSED` / `BUTTON5_PRESSED` plus their clicked variants; wheel
   events are accepted anywhere in the pane column. The left pane scrolls its
   own offset, the right pane scrolls content only. Any left click focuses the
-  left pane; a click on a heading also selects it. Any right click focuses the
-  right pane; a click on a command also selects it. Ctrl+T releases mouse
-  capture for native copy. SGR, urxvt 1015 and raw X10 mouse sequences are all
+  left pane; a click on a heading also selects it. Clicking the disclosure
+  triangle or double-clicking a heading with children toggles its expansion.
+  Any right click focuses the right pane; a click on a command also selects it,
+  and a double-click on a command behaves exactly like Enter (returns the
+  command for stdout/widget insertion). Ctrl+T releases mouse capture for
+  native copy. SGR, urxvt 1015 and raw X10 mouse sequences are all
   parsed; `HELPME_DEBUG_INPUT=<path>` logs raw keys/mouse/escape sequences.
 - Do not treat a lone `\x1b` from `get_wch()` as an immediate quit. Curses
   reports unrecognized SGR mouse, focus and bracketed-paste sequences as ESC.

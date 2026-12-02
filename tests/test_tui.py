@@ -6,7 +6,6 @@ from unittest.mock import patch
 
 import help as state
 from help import (
-    MOUSE_CLICK,
     MOUSE_WHEEL_DOWN,
     MOUSE_WHEEL_UP,
     Tui,
@@ -14,6 +13,8 @@ from help import (
     parse_markdown,
     parse_markdown_documents,
 )
+
+SINGLE_CLICK = getattr(curses, "BUTTON1_CLICKED", 0)
 
 SAMPLE = """## A
 
@@ -431,7 +432,7 @@ class TuiLogicTests(unittest.TestCase):
     def test_mouse_click_selects_left_heading(self):
         self.app._ensure_content()
         layout = self.app._layout()
-        with patch("curses.getmouse", return_value=(0, 1, layout.inner_top + 1, 0, MOUSE_CLICK)):
+        with patch("curses.getmouse", return_value=(0, 1, layout.inner_top + 1, 0, SINGLE_CLICK)):
             self.app._handle_mouse()
         self.assertEqual(self.app._selected_node().title, "B")
         self.assertEqual(self.app.pane, "left")
@@ -441,7 +442,7 @@ class TuiLogicTests(unittest.TestCase):
         layout = self.app._layout()
         with patch(
             "curses.getmouse",
-            return_value=(0, 1, layout.inner_bottom, 0, MOUSE_CLICK),
+            return_value=(0, 1, layout.inner_bottom, 0, SINGLE_CLICK),
         ):
             self.app._handle_mouse()
         self.assertEqual(self.app.pane, "left")
@@ -456,7 +457,7 @@ class TuiLogicTests(unittest.TestCase):
                 layout.right_x + 2,
                 layout.inner_bottom,
                 0,
-                MOUSE_CLICK,
+                SINGLE_CLICK,
             ),
         ):
             self.app._handle_mouse()
@@ -480,6 +481,131 @@ class TuiLogicTests(unittest.TestCase):
             self.app._handle_mouse()
         self.assertEqual(self.app.pane, "right")
 
+    def test_double_click_toggles_outline_heading(self):
+        layout = self.app._layout()
+        double = getattr(curses, "BUTTON1_DOUBLE_CLICKED", 0)
+        event = (0, 6, layout.inner_top, 0, double)
+        with patch("curses.getmouse", return_value=event):
+            self.app._handle_mouse()
+        self.assertIn(self.root.children[0].id, self.app.expanded)
+        self.assertEqual(self.app.pane, "left")
+        with patch("curses.getmouse", return_value=event):
+            self.app._handle_mouse()
+        self.assertNotIn(self.root.children[0].id, self.app.expanded)
+
+    def test_icon_click_toggles_outline_heading(self):
+        layout = self.app._layout()
+        single = getattr(curses, "BUTTON1_CLICKED", 0)
+        event = (0, layout.left_x + 2, layout.inner_top, 0, single)
+        with patch("curses.getmouse", return_value=event):
+            self.app._handle_mouse()
+        self.assertIn(self.root.children[0].id, self.app.expanded)
+        with patch("curses.getmouse", return_value=event):
+            self.app._handle_mouse()
+        self.assertNotIn(self.root.children[0].id, self.app.expanded)
+
+    def test_title_single_click_does_not_toggle_outline(self):
+        layout = self.app._layout()
+        single = getattr(curses, "BUTTON1_CLICKED", 0)
+        event = (0, 6, layout.inner_top, 0, single)
+        with patch("curses.getmouse", return_value=event):
+            self.app._handle_mouse()
+        self.assertNotIn(self.root.children[0].id, self.app.expanded)
+        self.assertEqual(self.app.pane, "left")
+
+    def test_double_click_command_returns_it_like_enter(self):
+        app = self._make(SAMPLE)
+        layout = app._layout()
+        line_index = next(
+            index
+            for index, line in enumerate(app.content_lines)
+            if line.command_id
+        )
+        expected = next(
+            line.command_id
+            for line in app.content_lines
+            if line.command_id
+        )
+        command = next(
+            node.command
+            for node in app.root.walk()
+            if node.id == expected
+        )
+        double = getattr(curses, "BUTTON1_DOUBLE_CLICKED", 0)
+        with patch(
+            "curses.getmouse",
+            return_value=(
+                0,
+                layout.right_x + 2,
+                layout.inner_top + line_index,
+                0,
+                double,
+            ),
+        ):
+            self.assertEqual(app._handle_mouse(), command)
+
+    def test_double_click_non_command_returns_none(self):
+        app = self._make(SAMPLE)
+        layout = app._layout()
+        line_index = next(
+            index
+            for index, line in enumerate(app.content_lines)
+            if line.command_id is None
+        )
+        double = getattr(curses, "BUTTON1_DOUBLE_CLICKED", 0)
+        with patch(
+            "curses.getmouse",
+            return_value=(
+                0,
+                layout.right_x + 2,
+                layout.inner_top + line_index,
+                0,
+                double,
+            ),
+        ):
+            self.assertIsNone(app._handle_mouse())
+        self.assertEqual(app.pane, "right")
+
+    def test_sgr_double_click_command_returns_command(self):
+        app = self._make(SAMPLE)
+        layout = app._layout()
+        line_index = next(
+            index
+            for index, line in enumerate(app.content_lines)
+            if line.command_id
+        )
+        command_id = app.content_lines[line_index].command_id
+        command = next(
+            node.command
+            for node in app.root.walk()
+            if node.id == command_id
+        )
+        x = layout.right_x + 3
+        y = layout.inner_top + line_index + 1
+        press = "[<0;{0};{1}M".format(x, y)
+        release = "[<0;{0};{1}m".format(x, y)
+        result = None
+        for sequence in (press, release, press, release):
+            with patch.object(
+                app, "_read_escape_sequence", return_value=sequence
+            ):
+                result = app._handle_escape()
+        self.assertEqual(result, command)
+
+    def test_sgr_double_click_toggles_outline_heading(self):
+        layout = self.app._layout()
+        x = 6
+        y = layout.inner_top
+        press = "[<0;{0};{1}M".format(x + 1, y + 1)
+        release = "[<0;{0};{1}m".format(x + 1, y + 1)
+        for sequence in (press, release, press, release):
+            with patch.object(
+                self.app, "_read_escape_sequence", return_value=sequence
+            ):
+                self.app._handle_escape()
+        self.assertIn(self.root.children[0].id, self.app.expanded)
+        self.assertEqual(self.app.pane, "left")
+
     def test_mouse_click_selects_right_command(self):
         app = self._make(SAMPLE)
         layout = app._layout()
@@ -491,7 +617,7 @@ class TuiLogicTests(unittest.TestCase):
         x = layout.right_x + 2
         y = layout.inner_top + line_index
         expected = app.content_lines[line_index].command_id
-        with patch("curses.getmouse", return_value=(0, x, y, 0, MOUSE_CLICK)):
+        with patch("curses.getmouse", return_value=(0, x, y, 0, SINGLE_CLICK)):
             app._handle_mouse()
         self.assertEqual(app.pane, "right")
         self.assertEqual(app.selected_command_id, expected)
