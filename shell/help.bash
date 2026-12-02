@@ -6,26 +6,26 @@
 # SERVER_HELP_UV can override the uv executable/command.
 
 if [[ -z "${SERVER_HELP_HOME:-}" ]]; then
-    _help_script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-    SERVER_HELP_HOME=$(cd -- "$_help_script_dir/.." && pwd)
-    unset _help_script_dir
+    _helpme_script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+    SERVER_HELP_HOME=$(cd -- "$_helpme_script_dir/.." && pwd)
+    unset _helpme_script_dir
 fi
 
 : "${SERVER_HELP_UV:=uv}"
 
-help() {
+helpme() {
     "$SERVER_HELP_UV" run --script "$SERVER_HELP_HOME/help.py" "$@"
 }
 
 # Insert the selected command into Readline's buffer.  It is never executed by
-# the widget; the user must review it and press Enter themselves.
-_help_widget() {
+# the widget; the user must review it and press Enter themselves.  helpme now
+# prints the selected command on stdout, so the widget simply captures it.
+_helpme_widget() {
     local cmd pid
     # Capture BASHPID before the command substitution: inside $(...) it would
     # be the PID of the temporary subshell, not this interactive shell.
     pid=$BASHPID
-    cmd=$("$SERVER_HELP_UV" run --script \
-        "$SERVER_HELP_HOME/help.py" --pick --shell-pid "$pid")
+    cmd=$(helpme --shell-pid "$pid")
     if [[ -n "$cmd" ]]; then
         READLINE_LINE="$cmd"
         READLINE_POINT=${#READLINE_LINE}
@@ -34,5 +34,5 @@ _help_widget() {
 
 # bind only makes sense in an interactive shell.
 if [[ $- == *i* ]]; then
-    bind -x '"\C-g": _help_widget'
+    bind -x '"\C-g": _helpme_widget'
 fi

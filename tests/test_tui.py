@@ -1,11 +1,19 @@
+import curses
 import os
 import tempfile
 import unittest
 from unittest.mock import patch
 
 import help as state
-from help import parse_markdown
-from help import Tui
+from help import (
+    MOUSE_CLICK,
+    MOUSE_WHEEL_DOWN,
+    MOUSE_WHEEL_UP,
+    Tui,
+    default_expanded,
+    parse_markdown,
+    parse_markdown_documents,
+)
 
 SAMPLE = """## A
 
@@ -14,20 +22,51 @@ SAMPLE = """## A
 - 可插入：`echo one` <!-- cmd -->
 - 仅说明：`/etc/one`
 
+**G**
+
+- 可插入二：`echo two` <!-- cmd -->
+
 ## B
 
 - 直接条目：Ctrl+a
+- 可插入三：`echo three` <!-- cmd -->
+
+## C
+
+- 只有说明：`/etc/c`
 """
 
-CONFIG = """## A
+DOC = """# Doc
 
-### S
+## Cat
 
-**Config**
+### Sec
 
-```conf
-key value
-```
+- cmd: `echo doc` <!-- cmd -->
+"""
+
+LONG = """## A
+
+- 命令 0：`echo 0` <!-- cmd -->
+- 命令 1：`echo 1` <!-- cmd -->
+- 命令 2：`echo 2` <!-- cmd -->
+- 命令 3：`echo 3` <!-- cmd -->
+- 命令 4：`echo 4` <!-- cmd -->
+- 命令 5：`echo 5` <!-- cmd -->
+- 命令 6：`echo 6` <!-- cmd -->
+- 命令 7：`echo 7` <!-- cmd -->
+- 命令 8：`echo 8` <!-- cmd -->
+- 命令 9：`echo 9` <!-- cmd -->
+- 命令 10：`echo 10` <!-- cmd -->
+- 命令 11：`echo 11` <!-- cmd -->
+- 命令 12：`echo 12` <!-- cmd -->
+- 命令 13：`echo 13` <!-- cmd -->
+- 命令 14：`echo 14` <!-- cmd -->
+- 命令 15：`echo 15` <!-- cmd -->
+- 命令 16：`echo 16` <!-- cmd -->
+- 命令 17：`echo 17` <!-- cmd -->
+- 命令 18：`echo 18` <!-- cmd -->
+- 命令 19：`echo 19` <!-- cmd -->
 """
 
 
@@ -43,117 +82,628 @@ class TuiLogicTests(unittest.TestCase):
             self.root,
             state.state_path("123"),
             "hash",
-            pick=True,
-            on_read=lambda node: None,
         )
+
+    def _make(self, text):
+        root = parse_markdown(text)
+        app = Tui(root, state.state_path("123"), "hash")
+        app._ensure_content()
+        return app
 
     def test_initial_view_is_collapsed_categories(self):
-        self.assertEqual([n.title for n, _d in self.app._visible()], ["A", "B"])
-
-    def test_node_icons(self):
-        category = self.root.children[0]
-        section = category.children[0]
-        command_entry = section.children[0]
-        info_entry = section.children[1]
-        self.assertEqual(self.app._node_icon(category), "▶")
-        self.app.expanded.add(category.id)
-        self.assertEqual(self.app._node_icon(category), "▼")
-        self.assertEqual(self.app._node_icon(command_entry), "$")
-        self.assertEqual(self.app._node_icon(info_entry), "￭")
-
-        empty_group_root = parse_markdown(CONFIG)
-        empty_group = empty_group_root.children[0].children[0].children[0]
-        self.assertEqual(self.app._node_icon(empty_group), "￭")
-
-        group_root = parse_markdown(
-            "## A\n\n### S\n\n**G**\n\n- x：`echo x` <!-- cmd -->\n"
-        )
-        group = group_root.children[0].children[0].children[0]
-        self.assertEqual(self.app._node_icon(group), "￭")
-
-    def test_enter_focuses_category(self):
-        self.app._enter()
-        self.assertEqual(self.app.focus.title, "A")
-        self.assertEqual(self.app.cursor_id, self.app.focus.children[0].id)
+        self.assertEqual([n.title for n, _d in self.app._visible()], ["A", "B", "C"])
         self.assertEqual(self.app.expanded, set())
 
-    def test_right_expands_in_place(self):
-        self.app._enter()  # focus A, cursor S
-        self.app._right()
-        titles = [n.title for n, _d in self.app._visible()]
-        self.assertEqual(titles, ["S", "可插入：echo one", "仅说明：/etc/one"])
+    def test_left_selection_drives_right_content(self):
+        self.app._ensure_content()
+        self.assertEqual(self.app._selected_node().title, "A")
+        self.assertEqual(len(self.app.command_ids), 2)
+        self.assertEqual(self.app.selected_command_id, self.app.command_ids[0])
 
-    def test_left_returns_to_parent_focus(self):
-        self.app._enter()  # focus A
-        self.app._left()
-        self.assertIs(self.app.focus, self.root)
-        self.assertEqual(self.app.cursor_id, self.root.children[0].id)
+        self.app._move_left(1)
+        self.assertEqual(self.app._selected_node().title, "B")
+        self.assertEqual(len(self.app.command_ids), 1)
+        self.assertEqual(self.app.selected_command_id, self.app.command_ids[0])
 
-    def test_pick_returns_command(self):
-        self.app._enter()  # focus A
-        self.app._enter()  # focus S
-        command = self.app._enter()  # first entry
-        self.assertEqual(command, "echo one")
+    def test_command_movement_skips_notes_and_groups(self):
+        app = self._make(SAMPLE)
+        app.pane = "right"
+        app.selected_command_id = app.command_ids[0]
+        app._move_command(1)
+        one = self.root.children[0].children[0].children[0]
+        two = self.root.children[0].children[0].children[2].children[0]
+        self.assertEqual(app.selected_command_id, two.id)
+        self.assertNotEqual(app.selected_command_id, one.id)
 
-    def test_browse_command_enter_reads_full_text(self):
-        app = Tui(
-            self.root,
-            state.state_path("123"),
-            "hash",
-            pick=False,
-            on_read=lambda node: None,
-        )
-        app._enter()  # focus A
-        app._enter()  # focus S, cursor command entry
-        entry = app._cursor_node()
-        with patch.object(app, "_read_node") as read:
-            self.assertIsNone(app._enter())
-        read.assert_called_once_with(entry)
+    def test_page_scroll_does_not_change_selected_command(self):
+        app = self._make(LONG)
+        app._screen_size = lambda: (12, 80)
+        app.pane = "right"
+        selected = app.selected_command_id
+        app._page_content(1)
+        self.assertGreater(app.scroll_offset, 0)
+        self.assertEqual(app.selected_command_id, selected)
+        app._page_content(-1)
+        self.assertEqual(app.selected_command_id, selected)
 
-    def test_backspace_returns_to_parent_focus(self):
-        self.app._enter()  # focus A
-        self.app._handle_nav("\x7f")
-        self.assertIs(self.app.focus, self.root)
-        self.assertEqual(self.app.cursor_id, self.root.children[0].id)
+    def test_tab_toggles_pane(self):
+        self.assertEqual(self.app.pane, "left")
+        self.app._toggle_pane()
+        self.assertEqual(self.app.pane, "right")
+        self.app._toggle_pane()
+        self.assertEqual(self.app.pane, "left")
 
-    def test_backspace_in_search_edits_query(self):
+    def test_tab_to_right_keeps_initial_preview_position(self):
+        app = self._make(LONG)
+        app._screen_size = lambda: (12, 80)
+        app._ensure_content()
+        app.scroll_offset = 0
+        app._toggle_pane()
+        self.assertEqual(app.pane, "right")
+        self.assertEqual(app.scroll_offset, 0)
+        # Only an explicit command move scrolls to the selected command.
+        app._move_command(10)
+        self.assertGreater(app.scroll_offset, 0)
+
+    def test_enter_switches_to_preview_without_expanding(self):
+        self.app.handle("\r")
+        self.assertEqual(self.app.pane, "right")
+        self.assertEqual(self.app._selected_node().title, "A")
+        self.assertNotIn(self.root.children[0].id, self.app.expanded)
+
+    def test_left_arrow_in_preview_returns_to_outline(self):
+        self.app.pane = "right"
+        self.app.handle(curses.KEY_LEFT)
+        self.assertEqual(self.app.pane, "left")
+        self.assertEqual(self.app._selected_node().title, "A")
+
+    def test_backspace_returns_to_parent_heading(self):
+        self.app._expand_node()
+        self.app._move_left(1)  # S
+        self.app._back_left()
+        self.assertEqual(self.app._selected_node().title, "A")
+
+    def test_left_arrow_collapses_selected_expanded_category(self):
+        self.app._expand_node()
+        self.app._move_left(1)  # S
+        self.app._back_left()  # cursor back on A
+        self.app._collapse_or_parent()  # collapse A
+        self.assertNotIn(self.root.children[0].id, self.app.expanded)
+        self.assertEqual(self.app._selected_node().title, "A")
+
+    def test_right_arrow_expands_collapsed_category(self):
+        self.app._expand_node()
+        self.assertIn(self.root.children[0].id, self.app.expanded)
+        self.assertEqual(self.app.pane, "left")
+        self.assertEqual(self.app._selected_node().title, "A")
+
+    def test_right_arrow_on_expanded_category_is_noop(self):
+        self.app.expanded = {self.root.children[0].id}
+        self.app.pane = "left"
+        self.app._expand_node()
+        self.assertEqual(self.app.expanded, {self.root.children[0].id})
+        self.assertEqual(self.app.pane, "left")
+        self.assertEqual(self.app._selected_node().title, "A")
+
+    def test_right_arrow_on_leaf_switches_focus_without_resetting_right(self):
+        self.app._move_left(1)  # B has no heading children
+        command = self.app.selected_command_id
+        self.app.scroll_offset = 2
+        self.app.pane = "left"
+        self.app._expand_node()
+        self.assertEqual(self.app.pane, "right")
+        self.assertEqual(self.app._selected_node().title, "B")
+        self.assertEqual(self.app.selected_command_id, command)
+        self.assertEqual(self.app.scroll_offset, 2)
+
+    def test_expand_all_and_collapse_all_shortcuts(self):
+        self.app.handle("\x01")  # Ctrl+A
+        self.assertIn(self.root.children[0].id, self.app.expanded)
+        self.app.handle("\x05")  # Ctrl+E
+        self.assertEqual(self.app.expanded, set())
+
+    def test_expand_all_keeps_selection_and_preview_state(self):
+        root = parse_markdown_documents([("doc", DOC)])
+        app = Tui(root, state.state_path("123"), "hash")
+        wrapper = root.children[0]
+        category = wrapper.children[0]
+        section = category.children[0]
+        command = section.children[0]
+        app.expanded = {wrapper.id, category.id}
+        app.cursor_id = section.id
+        app.content_node_id = None
+        app._ensure_content()
+        app.pane = "right"
+        app.selected_command_id = command.id
+        app.scroll_offset = 2
+        app._expand_all_outline()
+        app._ensure_content()
+        self.assertEqual(app.expanded, {wrapper.id, category.id})
+        self.assertEqual(app.cursor_id, section.id)
+        self.assertEqual(app.pane, "right")
+        self.assertEqual(app.selected_command_id, command.id)
+        self.assertEqual(app.scroll_offset, 2)
+
+    def test_collapse_all_moves_hidden_cursor_to_visible_parent(self):
+        root = parse_markdown_documents([("doc", DOC)])
+        app = Tui(root, state.state_path("123"), "hash")
+        wrapper = root.children[0]
+        category = wrapper.children[0]
+        section = category.children[0]
+        command = section.children[0]
+        app.expanded = {wrapper.id, category.id}
+        app.cursor_id = section.id
+        app.content_node_id = None
+        app._ensure_content()
+        app.pane = "right"
+        app.selected_command_id = command.id
+        app.scroll_offset = 2
+        app._collapse_all_outline()
+        app._ensure_content()
+        self.assertEqual(app.expanded, set())
+        self.assertEqual(app.cursor_id, wrapper.id)
+        self.assertEqual(app.pane, "right")
+        self.assertEqual(app.selected_command_id, command.id)
+        self.assertEqual(app.scroll_offset, 2)
+
+    def test_reset_outline_restores_default_without_touching_preview(self):
+        root = parse_markdown_documents([("doc", DOC)])
+        app = Tui(root, state.state_path("123"), "hash")
+        wrapper = root.children[0]
+        category = wrapper.children[0]
+        section = category.children[0]
+        command = section.children[0]
+        app.expanded = {wrapper.id, category.id}
+        app.cursor_id = section.id
+        app.content_node_id = None
+        app._ensure_content()
+        app.pane = "right"
+        app.selected_command_id = command.id
+        app.scroll_offset = 2
+        app._reset_outline()
+        app._ensure_content()
+        self.assertEqual(app.expanded, default_expanded(root))
+        self.assertEqual(app.expanded, {wrapper.id})
+        self.assertEqual(app.cursor_id, category.id)
+        self.assertEqual(app.pane, "right")
+        self.assertEqual(app.selected_command_id, command.id)
+        self.assertEqual(app.scroll_offset, 2)
+
+    def test_enter_returns_selected_command(self):
+        self.app._toggle_pane()
+        self.assertEqual(self.app._insert_selected(), "echo one")
+
+    def test_category_without_commands_reports_notice(self):
+        self.app._move_left(2)  # C
+        self.app._toggle_pane()
+        self.assertEqual(self.app.command_ids, [])
+        self.assertIsNone(self.app._insert_selected())
+        self.assertIn("没有", self.app.notice)
+
+    def test_directory_search_only_returns_headings_with_paths(self):
         self.app._start_search()
-        self.app.query = "abc"
+        self.assertEqual(self.app.search_scope, "dir")
+        self.app.search_query = "S"
+        self.app._update_search_results()
+        self.assertTrue(self.app.search_results)
+        self.assertIn(
+            "A / S", [result.text for result in self.app.search_results]
+        )
+        heading_ids = {
+            node.id
+            for node in self.root.walk()
+            if node.kind in ("category", "section")
+        }
+        self.assertTrue(
+            all(
+                result.node_id in heading_ids
+                for result in self.app.search_results
+            )
+        )
+
+    def test_directory_search_jumps_to_heading(self):
+        self.app._start_search()
+        self.app.search_query = "S"
+        self.app._update_search_results()
+        self.app.search_result_index = next(
+            index
+            for index, result in enumerate(self.app.search_results)
+            if result.text == "A / S"
+        )
+        self.app._apply_search_result()
+        self.assertEqual(self.app.mode, "nav")
+        self.assertEqual(self.app.pane, "left")
+        self.assertEqual(self.app._selected_node().title, "S")
+        self.assertIn(self.root.children[0].id, self.app.expanded)
+
+    def test_page_search_searches_full_current_content(self):
+        app = self._make(LONG)
+        app.pane = "right"
+        app._start_search()
+        self.assertEqual(app.search_scope, "page")
+        app.search_query = "echo 19"
+        app._update_search_results()
+        self.assertTrue(app.search_results)
+        result = app.search_results[0]
+        self.assertEqual(result.command_id, app.command_ids[-1])
+        self.assertGreater(result.line_index, 0)
+
+        app._apply_search_result()
+        self.assertEqual(app.mode, "nav")
+        self.assertEqual(app.pane, "right")
+        self.assertEqual(app.selected_command_id, result.command_id)
+        rows = app._layout().inner_rows
+        self.assertGreaterEqual(result.line_index, app.scroll_offset)
+        self.assertLess(
+            result.line_index, app.scroll_offset + rows
+        )
+
+    def test_page_search_can_locate_non_command_text(self):
+        app = self._make(SAMPLE)
+        app.pane = "right"
+        app._start_search()
+        app.search_query = "/etc/one"
+        app._update_search_results()
+        self.assertTrue(app.search_results)
+        result = app.search_results[0]
+        self.assertIsNone(result.command_id)
+        selected = app.selected_command_id
+        app._apply_search_result()
+        self.assertEqual(app.selected_command_id, selected)
+
+    def test_search_cancel_restores_navigation_state(self):
+        app = self._make(LONG)
+        app.cursor_id = app.root.children[0].id
+        app.expanded = {app.root.children[0].id}
+        app.pane = "right"
+        app.selected_command_id = app.command_ids[3]
+        app.scroll_offset = 5
+        app.left_offset = 1
+        snapshot_command = app.selected_command_id
+
+        app._start_search()
+        app.search_query = "echo 1"
+        app._update_search_results()
+        self.assertEqual(app.mode, "search")
+        app._cancel_search()
+
+        self.assertEqual(app.mode, "nav")
+        self.assertEqual(app.cursor_id, app.root.children[0].id)
+        self.assertIn(app.root.children[0].id, app.expanded)
+        self.assertEqual(app.pane, "right")
+        self.assertEqual(app.selected_command_id, snapshot_command)
+        self.assertEqual(app.scroll_offset, 5)
+        self.assertEqual(app.left_offset, 1)
+
+    def test_search_does_not_mutate_state_while_typing(self):
+        app = self._make(LONG)
+        app.pane = "right"
+        app.selected_command_id = app.command_ids[2]
+        app.scroll_offset = 4
+        command = app.selected_command_id
+        app._start_search()
+        for char in "echo":
+            app._handle_search(char)
+        self.assertEqual(app.selected_command_id, command)
+        self.assertEqual(app.scroll_offset, 4)
+        self.assertEqual(app.mode, "search")
+
+    def test_search_backspace_edits_query(self):
+        self.app._start_search()
+        self.app.search_query = "abc"
+        self.app._update_search_results()
         self.app._handle_search("\x7f")
-        self.assertEqual(self.app.query, "ab")
+        self.assertEqual(self.app.search_query, "ab")
         self.assertEqual(self.app.mode, "search")
 
-    def test_pick_non_command_entry_sets_notice(self):
-        self.app._enter()  # focus A
-        self.app._enter()  # focus S
-        self.app._move(1)  # second entry
-        self.assertIsNone(self.app._enter())
-        self.assertIn("没有可插入命令", self.app.notice)
-
-    def test_pick_config_group_does_not_open_page(self):
-        root = parse_markdown(CONFIG)
-        app = Tui(root, state.state_path("123"), "hash", True, lambda n: None)
-        app._enter()  # focus A
-        app._enter()  # focus S
-        self.assertIsNone(app._enter())  # Config group
-        self.assertIn("没有可插入命令", app.notice)
-
-    def test_search_is_case_insensitive_and_selects_node(self):
+    def test_search_ctrl_u_clears_query(self):
         self.app._start_search()
-        self.app.query = "ECHO"
-        self.app._update_search()
-        self.assertTrue(self.app.results)
-        self.app._search_select()
-        self.assertEqual(self.app.mode, "nav")
-        self.assertIn("已定位", self.app.notice)
+        self.app.search_query = "S"
+        self.app._update_search_results()
+        self.assertTrue(self.app.search_results)
+        self.app._handle_search("\x15")
+        self.assertEqual(self.app.search_query, "")
+        self.assertEqual(self.app.search_results, [])
 
-    def test_root_resets_focus_and_expansion(self):
-        self.app._enter()
-        self.app._right()
-        self.app._root()
-        self.assertIs(self.app.focus, self.root)
-        self.assertEqual(self.app.expanded, set())
-        self.assertEqual(self.app.cursor_id, self.root.children[0].id)
+    def test_search_scope_is_fixed_at_entry(self):
+        self.app.pane = "left"
+        self.app._start_search()
+        self.assertEqual(self.app.search_scope, "dir")
+        self.app.pane = "right"  # simulate an external change; scope must stay
+        self.app.search_query = "S"
+        self.app._update_search_results()
+        self.assertTrue(self.app.search_results)
+        self.assertTrue(
+            all(result.node_id for result in self.app.search_results)
+        )
+        self.assertEqual(self.app.search_scope, "dir")
+
+    def test_enter_from_search_does_not_insert_command(self):
+        app = self._make(LONG)
+        app.pane = "right"
+        app._start_search()
+        app.search_query = "echo 19"
+        app._update_search_results()
+        self.assertIsNone(app._handle_search("\r"))
+        self.assertEqual(app.mode, "nav")
+        self.assertIsNotNone(app.selected_command_id)
+
+    def test_mouse_click_selects_left_heading(self):
+        self.app._ensure_content()
+        layout = self.app._layout()
+        with patch("curses.getmouse", return_value=(0, 1, layout.inner_top + 1, 0, MOUSE_CLICK)):
+            self.app._handle_mouse()
+        self.assertEqual(self.app._selected_node().title, "B")
+        self.assertEqual(self.app.pane, "left")
+
+    def test_click_empty_left_area_still_focuses_left(self):
+        self.app.pane = "right"
+        layout = self.app._layout()
+        with patch(
+            "curses.getmouse",
+            return_value=(0, 1, layout.inner_bottom, 0, MOUSE_CLICK),
+        ):
+            self.app._handle_mouse()
+        self.assertEqual(self.app.pane, "left")
+
+    def test_click_empty_right_area_still_focuses_right(self):
+        self.app.pane = "left"
+        layout = self.app._layout()
+        with patch(
+            "curses.getmouse",
+            return_value=(
+                0,
+                layout.right_x + 2,
+                layout.inner_bottom,
+                0,
+                MOUSE_CLICK,
+            ),
+        ):
+            self.app._handle_mouse()
+        self.assertEqual(self.app.pane, "right")
+        self.assertIn("焦点", self.app.notice)
+
+    def test_double_click_still_focuses_right_pane(self):
+        self.app.pane = "left"
+        layout = self.app._layout()
+        double = getattr(curses, "BUTTON1_DOUBLE_CLICKED", 0)
+        with patch(
+            "curses.getmouse",
+            return_value=(
+                0,
+                layout.right_x + 2,
+                layout.inner_bottom,
+                0,
+                double,
+            ),
+        ):
+            self.app._handle_mouse()
+        self.assertEqual(self.app.pane, "right")
+
+    def test_mouse_click_selects_right_command(self):
+        app = self._make(SAMPLE)
+        layout = app._layout()
+        line_index = next(
+            index
+            for index, line in enumerate(app.content_lines)
+            if line.command_id
+        )
+        x = layout.right_x + 2
+        y = layout.inner_top + line_index
+        expected = app.content_lines[line_index].command_id
+        with patch("curses.getmouse", return_value=(0, x, y, 0, MOUSE_CLICK)):
+            app._handle_mouse()
+        self.assertEqual(app.pane, "right")
+        self.assertEqual(app.selected_command_id, expected)
+
+    def test_right_wheel_scrolls_without_changing_command(self):
+        app = self._make(LONG)
+        app._screen_size = lambda: (12, 80)
+        app._ensure_content()
+        layout = app._layout()
+        selected = app.selected_command_id
+        x = layout.right_x + 2
+        y = layout.inner_top
+        with patch(
+            "curses.getmouse",
+            return_value=(0, x, y, 0, MOUSE_WHEEL_DOWN),
+        ):
+            app._handle_mouse()
+        self.assertGreater(app.scroll_offset, 0)
+        self.assertEqual(app.selected_command_id, selected)
+        with patch(
+            "curses.getmouse",
+            return_value=(0, x, y, 0, MOUSE_WHEEL_UP),
+        ):
+            app._handle_mouse()
+        self.assertEqual(app.selected_command_id, selected)
+
+    def test_wheel_on_pane_border_still_scrolls(self):
+        app = self._make(LONG)
+        app._screen_size = lambda: (12, 80)
+        app._ensure_content()
+        layout = app._layout()
+        with patch(
+            "curses.getmouse",
+            return_value=(
+                0,
+                layout.right_x + 2,
+                layout.top,
+                0,
+                MOUSE_WHEEL_DOWN,
+            ),
+        ):
+            app._handle_mouse()
+        self.assertGreater(app.scroll_offset, 0)
+
+    def test_mouse_capture_can_be_toggled_for_native_copy(self):
+        before = self.app.mouse_enabled
+        self.app._toggle_mouse()
+        self.assertNotEqual(self.app.mouse_enabled, before)
+        self.assertIn("鼠标", self.app.notice)
+
+    def test_sgr_mouse_wheel_scrolls_instead_of_quitting(self):
+        app = self._make(LONG)
+        app._screen_size = lambda: (12, 80)
+        app._ensure_content()
+        selected = app.selected_command_id
+        with patch.object(
+            app, "_read_escape_sequence", return_value="[<65;50;10M"
+        ):
+            app._handle_escape()
+        self.assertFalse(app.quit)
+        self.assertGreater(app.scroll_offset, 0)
+        self.assertEqual(app.selected_command_id, selected)
+
+    def test_urxvt_mouse_wheel_scrolls(self):
+        app = self._make(LONG)
+        app._screen_size = lambda: (12, 80)
+        app._ensure_content()
+        selected = app.selected_command_id
+        with patch.object(
+            app, "_read_escape_sequence", return_value="[65;50;10M"
+        ):
+            app._handle_escape()
+        self.assertFalse(app.quit)
+        self.assertGreater(app.scroll_offset, 0)
+        self.assertEqual(app.selected_command_id, selected)
+
+    def test_wheel_with_motion_bit_still_scrolls(self):
+        app = self._make(LONG)
+        app._screen_size = lambda: (12, 80)
+        app._ensure_content()
+        with patch.object(
+            app, "_read_escape_sequence", return_value="[<97;50;10M"
+        ):
+            app._handle_escape()
+        self.assertGreater(app.scroll_offset, 0)
+
+    def test_raw_x10_mouse_wheel_scrolls(self):
+        app = self._make(LONG)
+        app._screen_size = lambda: (12, 80)
+        app._ensure_content()
+        sequence = "[M" + chr(32 + 65) + chr(32 + 50) + chr(32 + 10)
+        with patch.object(
+            app, "_read_escape_sequence", return_value=sequence
+        ):
+            app._handle_escape()
+        self.assertGreater(app.scroll_offset, 0)
+
+    def test_raw_x10_click_focuses_right_pane(self):
+        app = self._make(SAMPLE)
+        app.pane = "left"
+        sequence = "[M" + chr(32) + chr(32 + 60) + chr(32 + 10)
+        with patch.object(
+            app, "_read_escape_sequence", return_value=sequence
+        ):
+            app._handle_escape()
+        self.assertEqual(app.pane, "right")
+
+    def test_sgr_click_survives_small_pointer_motion(self):
+        app = self._make(SAMPLE)
+        layout = app._layout()
+        x = layout.right_x + 2
+        y = layout.inner_bottom
+        with patch.object(
+            app, "_read_escape_sequence", return_value="[<0;{0};{1}M".format(x + 1, y + 1)
+        ):
+            app._handle_escape()
+        with patch.object(
+            app, "_read_escape_sequence", return_value="[<32;{0};{1}M".format(x + 2, y + 1)
+        ):
+            app._handle_escape()
+        with patch.object(
+            app, "_read_escape_sequence", return_value="[<0;{0};{1}m".format(x + 1, y + 1)
+        ):
+            app._handle_escape()
+        self.assertEqual(app.pane, "right")
+
+    def test_sgr_drag_keeps_mouse_enabled_and_cancels_click(self):
+        app = self._make(SAMPLE)
+        selected = app.selected_command_id
+        with patch.object(
+            app, "_read_escape_sequence", return_value="[<0;50;10M"
+        ):
+            app._handle_escape()
+        with patch.object(
+            app, "_read_escape_sequence", return_value="[<32;60;10M"
+        ):
+            app._handle_escape()
+        self.assertFalse(app.quit)
+        self.assertTrue(app.mouse_enabled)
+        self.assertIsNone(app._pending_mouse_click)
+        self.assertEqual(app.selected_command_id, selected)
+
+    def test_unknown_escape_sequences_do_not_quit(self):
+        app = self._make(SAMPLE)
+        for sequence in ("[I", "[O", "[200~", "[?1;2c"):
+            with patch.object(
+                app, "_read_escape_sequence", return_value=sequence
+            ):
+                app._handle_escape()
+            self.assertFalse(app.quit)
+            self.assertEqual(app.mode, "nav")
+
+    def test_sgr_click_selects_right_command(self):
+        app = self._make(SAMPLE)
+        layout = app._layout()
+        command_lines = [
+            index
+            for index, line in enumerate(app.content_lines)
+            if line.command_id
+        ]
+        line_index = command_lines[-1]
+        expected = app.content_lines[line_index].command_id
+        x = layout.right_x + 3
+        y = layout.inner_top + line_index + 1
+        with patch.object(
+            app, "_read_escape_sequence", return_value="[<0;{0};{1}M".format(x, y)
+        ):
+            app._handle_escape()
+        self.assertEqual(app.pane, "right")  # press focuses immediately
+        with patch.object(
+            app, "_read_escape_sequence", return_value="[<0;{0};{1}m".format(x, y)
+        ):
+            app._handle_escape()
+        self.assertFalse(app.quit)
+        self.assertEqual(app.pane, "right")
+        self.assertEqual(app.selected_command_id, expected)
+
+    def test_solitary_escape_still_quits_navigation(self):
+        app = self._make(SAMPLE)
+        with patch.object(app, "_read_escape_sequence", return_value=""):
+            app._handle_escape()
+        self.assertTrue(app.quit)
+
+    def test_solitary_escape_returns_from_search(self):
+        app = self._make(SAMPLE)
+        app.mode = "search"
+        with patch.object(app, "_read_escape_sequence", return_value=""):
+            app._handle_escape()
+        self.assertFalse(app.quit)
+        self.assertEqual(app.mode, "nav")
+
+    def test_saved_command_and_scroll_are_restored(self):
+        app = self._make(LONG)
+        app._screen_size = lambda: (12, 80)
+        app._ensure_content()
+        app.pane = "right"
+        app._move_command(3)
+        app._page_content(1)
+        command = app.selected_command_id
+        scroll = app.scroll_offset
+        app._save()
+
+        restored = Tui(
+            app.root,
+            app.state_path,
+            "hash",
+        )
+        restored._screen_size = lambda: (12, 80)
+        restored._ensure_content()
+        self.assertEqual(restored.selected_command_id, command)
+        self.assertEqual(restored.scroll_offset, scroll)
+        self.assertEqual(restored.pane, "right")
 
 
 if __name__ == "__main__":

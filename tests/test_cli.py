@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import help as cli
 import help as state
-from help import parse_markdown
+from help import build_content_lines, parse_markdown
 
 SAMPLE = """## A
 
@@ -22,26 +22,32 @@ class MainOutputTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        env = patch.dict(os.environ, {"XDG_CACHE_HOME": self.tmp.name})
+        env = patch.dict(
+            os.environ,
+            {
+                "XDG_CACHE_HOME": self.tmp.name,
+                "SERVER_HELP_FILES": "",
+            },
+        )
         env.start()
         self.addCleanup(env.stop)
 
-    def test_pick_writes_only_command_to_stdout(self):
-        md = Path(__file__).resolve().parent.parent / "help.md"
+    def test_selected_command_writes_only_command_to_stdout(self):
+        md = Path(__file__).resolve().parent.parent / "help.example.md"
         out, err = io.StringIO(), io.StringIO()
         with patch("help.run", return_value="docker ps"):
             with redirect_stdout(out), redirect_stderr(err):
-                code = cli.main(["--pick", "--md", str(md), "--shell-pid", "123"])
+                code = cli.main(["--md", str(md), "--shell-pid", "123"])
         self.assertEqual(code, 0)
         self.assertEqual(out.getvalue(), "docker ps\n")
         self.assertEqual(err.getvalue(), "")
 
-    def test_pick_without_selection_writes_nothing(self):
-        md = Path(__file__).resolve().parent.parent / "help.md"
+    def test_no_selection_writes_nothing(self):
+        md = Path(__file__).resolve().parent.parent / "help.example.md"
         out, err = io.StringIO(), io.StringIO()
         with patch("help.run", return_value=None):
             with redirect_stdout(out), redirect_stderr(err):
-                code = cli.main(["--pick", "--md", str(md), "--shell-pid", "123"])
+                code = cli.main(["--md", str(md), "--shell-pid", "123"])
         self.assertEqual(code, 0)
         self.assertEqual(out.getvalue(), "")
         self.assertEqual(err.getvalue(), "")
@@ -58,11 +64,151 @@ class MainOutputTests(unittest.TestCase):
         self.assertIn("已重置", out.getvalue())
 
 
+class DocumentSourceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        env = patch.dict(
+            os.environ,
+            {
+                "XDG_CACHE_HOME": str(self.root / "cache"),
+                "SERVER_HELP_FILES": "",
+            },
+        )
+        env.start()
+        self.addCleanup(env.stop)
+
+    def _write(self, name, text):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def _run_main(self, argv=None):
+        roots = []
+        with patch("help.run", side_effect=lambda **kwargs: roots.append(kwargs["root"])):
+            code = cli.main(argv or ["--shell-pid", "123"])
+        return code, roots
+
+    def test_default_loads_example_document(self):
+        code, roots = self._run_main()
+        self.assertEqual(code, 0)
+        self.assertEqual([child.title for child in roots[0].children], ["服务器帮助"])
+        commands = [node.command for node in roots[0].walk() if node.command]
+        self.assertIn("docker ps", commands)
+
+    def test_empty_env_falls_back_to_example_document(self):
+        os.environ["SERVER_HELP_FILES"] = ""
+        code, roots = self._run_main()
+        self.assertEqual(code, 0)
+        self.assertEqual([child.title for child in roots[0].children], ["服务器帮助"])
+
+    def test_single_file_uses_first_h1_as_top_level(self):
+        path = self._write(
+            "server.md",
+            "# 服务器维护\n\n## Docker\n\n- 查看容器：`docker ps` <!-- cmd -->\n",
+        )
+        os.environ["SERVER_HELP_FILES"] = str(path)
+        code, roots = self._run_main()
+        self.assertEqual(code, 0)
+        root = roots[0]
+        self.assertEqual([child.title for child in root.children], ["服务器维护"])
+        self.assertEqual(root.children[0].children[0].title, "Docker")
+        self.assertEqual(root.children[0].children[0].children[0].command, "docker ps")
+
+    def test_file_without_h1_uses_filename(self):
+        path = self._write(
+            "mac.md",
+            "## macOS\n\n### Homebrew\n\n- 更新：`brew update` <!-- cmd -->\n",
+        )
+        os.environ["SERVER_HELP_FILES"] = str(path)
+        code, roots = self._run_main()
+        self.assertEqual(code, 0)
+        self.assertEqual([child.title for child in roots[0].children], ["mac"])
+
+    def test_multiple_files_form_independent_top_level_categories(self):
+        first = self._write(
+            "server.md",
+            "# 服务器维护\n\n## Docker\n\n- 查看容器：`docker ps` <!-- cmd -->\n",
+        )
+        second = self._write(
+            "mac.md",
+            "# macOS\n\n## Homebrew\n\n- 更新：`brew update` <!-- cmd -->\n",
+        )
+        os.environ["SERVER_HELP_FILES"] = "{0}:{1}".format(first, second)
+        code, roots = self._run_main()
+        self.assertEqual(code, 0)
+        root = roots[0]
+        self.assertEqual([child.title for child in root.children], ["服务器维护", "macOS"])
+        self.assertEqual(root.children[0].children[0].title, "Docker")
+        self.assertEqual(root.children[1].children[0].title, "Homebrew")
+
+    def test_same_titles_in_different_files_are_not_merged(self):
+        first = self._write(
+            "one.md", "# 共享\n\n## 分类\n\n- 一：`echo one` <!-- cmd -->\n"
+        )
+        second = self._write(
+            "two.md", "# 共享\n\n## 分类\n\n- 二：`echo two` <!-- cmd -->\n"
+        )
+        os.environ["SERVER_HELP_FILES"] = "{0}:{1}".format(first, second)
+        code, roots = self._run_main()
+        self.assertEqual(code, 0)
+        root = roots[0]
+        self.assertEqual([child.title for child in root.children], ["共享", "共享"])
+        self.assertIsNot(root.children[0], root.children[1])
+        self.assertEqual(len(root.children[0].children), 1)
+        self.assertEqual(len(root.children[1].children), 1)
+
+    def test_wrapper_content_keeps_commands_bound_to_source_entries(self):
+        path = self._write(
+            "server.md",
+            "\n\n# 服务器维护\n\n## Docker\n\n- 一：`echo one` <!-- cmd -->\n"
+            "- 二：`echo two` <!-- cmd -->\n",
+        )
+        os.environ["SERVER_HELP_FILES"] = str(path)
+        code, roots = self._run_main()
+        self.assertEqual(code, 0)
+        wrapper = roots[0].children[0]
+        rendered = [line.command_id for line in build_content_lines(wrapper, 80)]
+        expected = [node.id for node in wrapper.walk() if node.command]
+        self.assertEqual([item for item in rendered if item], expected)
+
+    def test_relative_paths_resolve_from_working_directory(self):
+        self._write("docs/server.md", "# 相对路径\n\n## 分类\n\n- 命令：`echo ok` <!-- cmd -->\n")
+        previous = os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, previous)
+        os.environ["SERVER_HELP_FILES"] = "docs/server.md"
+        code, roots = self._run_main()
+        self.assertEqual(code, 0)
+        self.assertEqual([child.title for child in roots[0].children], ["相对路径"])
+
+    def test_missing_file_reports_error_without_fallback(self):
+        missing = self.root / "missing.md"
+        os.environ["SERVER_HELP_FILES"] = str(missing)
+        err = io.StringIO()
+        roots = []
+        with patch("help.run", side_effect=lambda **kwargs: roots.append(kwargs["root"])):
+            with redirect_stderr(err):
+                code = cli.main(["--shell-pid", "123"])
+        self.assertEqual(code, 1)
+        self.assertEqual(roots, [])
+        self.assertIn("无法读取帮助文件", err.getvalue())
+        self.assertIn(str(missing), err.getvalue())
+
+
 class TreeCacheTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        env = patch.dict(os.environ, {"XDG_CACHE_HOME": self.tmp.name})
+        env = patch.dict(
+            os.environ,
+            {
+                "XDG_CACHE_HOME": self.tmp.name,
+                "SERVER_HELP_FILES": "",
+            },
+        )
         env.start()
         self.addCleanup(env.stop)
         self.root = parse_markdown(SAMPLE)
@@ -95,8 +241,8 @@ class TreeCacheTests(unittest.TestCase):
 
         text = SAMPLE
         with patch("help.parse_markdown", side_effect=counting_parse):
-            first = cli._load_tree(Path("help.md"), text, "hash")
-            second = cli._load_tree(Path("help.md"), text, "hash")
+            first = cli._load_tree(Path("help.example.md"), text, "hash")
+            second = cli._load_tree(Path("help.example.md"), text, "hash")
         self.assertEqual(len(calls), 1)
         self.assertEqual([n.id for n in first.walk()], [n.id for n in second.walk()])
 

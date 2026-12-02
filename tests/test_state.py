@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import help as state
-from help import parse_markdown
+from help import parse_markdown, parse_markdown_documents
 
 SAMPLE = """## A
 
@@ -30,96 +30,124 @@ class StateTests(unittest.TestCase):
         self.path = Path(self.tmp.name) / "state.json"
 
     def test_load_missing_is_fully_collapsed(self):
-        expanded, cursor, focus = state.load_state(self.path, self.root, "hash")
-        self.assertEqual(cursor, self.root.children[0].id)
-        self.assertEqual(expanded, set())
-        self.assertIs(focus, self.root)
+        saved = state.load_state(self.path, self.root, "hash")
+        self.assertEqual(saved.cursor, self.root.children[0].id)
+        self.assertEqual(saved.expanded, set())
+        self.assertEqual(saved.pane, "left")
+        self.assertIsNone(saved.command)
+        self.assertEqual(saved.scroll, 0)
+        self.assertEqual(saved.left_offset, 0)
 
-    def test_save_and_restore_focus_and_cursor(self):
+    def test_load_missing_expands_document_wrappers(self):
+        root = parse_markdown_documents(
+            [("doc", "# Doc\n\n## Cat\n\n- x\n")]
+        )
+        saved = state.load_state(self.path, root, "hash")
+        self.assertIn(root.children[0].id, saved.expanded)
+        self.assertEqual(saved.cursor, root.children[0].id)
+
+    def test_save_and_restore_two_pane_state(self):
         category = self.root.children[1]
         section = category.children[0]
         entry = section.children[0]
-        expanded = {section.id}
         state.save_state(
-            self.path, self.root, expanded, entry.id, "hash", focus=category
+            self.path,
+            self.root,
+            {category.id},
+            section.id,
+            "hash",
+            pane="right",
+            command=entry.id,
+            scroll=5,
+            left_offset=2,
         )
-        loaded, cursor, focus = state.load_state(self.path, self.root, "hash")
-        self.assertEqual(cursor, entry.id)
-        self.assertIs(focus, category)
-        self.assertIn(section.id, loaded)
+        saved = state.load_state(self.path, self.root, "hash")
+        self.assertEqual(saved.cursor, section.id)
+        self.assertIn(category.id, saved.expanded)
+        self.assertEqual(saved.pane, "right")
+        self.assertEqual(saved.command, entry.id)
+        self.assertEqual(saved.scroll, 5)
+        self.assertEqual(saved.left_offset, 2)
 
     def test_corrupt_file_falls_back_to_collapsed_root(self):
         self.path.write_text("{not json", encoding="utf-8")
-        expanded, cursor, focus = state.load_state(self.path, self.root, "hash")
-        self.assertEqual(cursor, self.root.children[0].id)
-        self.assertEqual(expanded, set())
-        self.assertIs(focus, self.root)
+        saved = state.load_state(self.path, self.root, "hash")
+        self.assertEqual(saved.cursor, self.root.children[0].id)
+        self.assertEqual(saved.expanded, set())
+        self.assertEqual(saved.pane, "left")
 
     def test_stale_ids_are_dropped(self):
         self.path.write_text(
             json.dumps(
                 {
                     "version": state.STATE_VERSION,
-                    "focus": "sec-doesnotexist",
+                    "cursor": "sec-doesnotexist",
                     "expanded": ["sec-doesnotexist"],
-                    "cursor": "nope",
+                    "pane": "sideways",
+                    "command": "nope",
+                    "scroll": -3,
+                    "left_offset": -1,
                 }
             ),
             encoding="utf-8",
         )
-        expanded, cursor, focus = state.load_state(self.path, self.root, "hash")
-        self.assertEqual(cursor, self.root.children[0].id)
-        self.assertNotIn("sec-doesnotexist", expanded)
-        self.assertIs(focus, self.root)
+        saved = state.load_state(self.path, self.root, "hash")
+        self.assertEqual(saved.cursor, self.root.children[0].id)
+        self.assertNotIn("sec-doesnotexist", saved.expanded)
+        self.assertEqual(saved.pane, "left")
+        self.assertIsNone(saved.command)
+        self.assertEqual(saved.scroll, 0)
+        self.assertEqual(saved.left_offset, 0)
+
+    def test_group_cursor_falls_back_to_first_heading(self):
+        self.path.write_text(
+            json.dumps(
+                {
+                    "version": state.STATE_VERSION,
+                    "cursor": "en-doesnotexist",
+                    "expanded": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        saved = state.load_state(self.path, self.root, "hash")
+        self.assertEqual(saved.cursor, self.root.children[0].id)
 
     def test_old_version_is_ignored(self):
         self.path.write_text(
             json.dumps(
                 {
-                    "version": 1,
+                    "version": 2,
                     "expanded": [self.root.children[0].id],
                     "cursor": self.root.children[0].id,
+                    "focus": self.root.id,
                 }
             ),
             encoding="utf-8",
         )
-        expanded, cursor, focus = state.load_state(self.path, self.root, "hash")
-        self.assertEqual(expanded, set())
-        self.assertIs(focus, self.root)
+        saved = state.load_state(self.path, self.root, "hash")
+        self.assertEqual(saved.expanded, set())
+        self.assertEqual(saved.cursor, self.root.children[0].id)
 
     def test_restored_cursor_reveals_ancestors(self):
         entry = self.root.children[1].children[0].children[0]
+        section = entry.parent
+        category = section.parent
         self.path.write_text(
             json.dumps(
                 {
                     "version": state.STATE_VERSION,
-                    "focus": self.root.id,
+                    "cursor": section.id,
                     "expanded": [],
-                    "cursor": entry.id,
+                    "command": entry.id,
                 }
             ),
             encoding="utf-8",
         )
-        expanded, cursor, focus = state.load_state(self.path, self.root, "hash")
-        self.assertEqual(cursor, entry.id)
-        self.assertIs(focus, self.root)
-        self.assertIn(self.root.children[1].id, expanded)
-
-    def test_cursor_outside_focus_falls_back(self):
-        self.path.write_text(
-            json.dumps(
-                {
-                    "version": state.STATE_VERSION,
-                    "focus": self.root.children[1].id,
-                    "expanded": [],
-                    "cursor": self.root.children[0].id,
-                }
-            ),
-            encoding="utf-8",
-        )
-        _expanded, cursor, focus = state.load_state(self.path, self.root, "hash")
-        self.assertIs(focus, self.root.children[1])
-        self.assertEqual(cursor, self.root.children[1].children[0].id)
+        saved = state.load_state(self.path, self.root, "hash")
+        self.assertEqual(saved.cursor, section.id)
+        self.assertIn(category.id, saved.expanded)
+        self.assertEqual(saved.command, entry.id)
 
     def test_state_paths_are_per_pid(self):
         self.assertNotEqual(state.state_path("100"), state.state_path("200"))

@@ -60,6 +60,28 @@ class SearchTests(unittest.TestCase):
         self.assertIn("服务器维护", breadcrumb)
         self.assertIn(node.title, breadcrumb)
 
+    def test_heading_search_returns_only_headings(self):
+        results = search.search_headings(self.root, "docker")
+        self.assertTrue(results)
+        self.assertTrue(
+            all(node.kind in ("category", "section") for node, _path in results)
+        )
+        titles = [node.title for node, _path in results]
+        self.assertIn("Docker", titles)
+        self.assertNotIn("查看运行中容器", titles)
+
+    def test_heading_search_returns_full_paths(self):
+        results = search.search_headings(self.root, "docker")
+        paths = [path for _node, path in results]
+        self.assertIn("服务器维护 / Docker", paths)
+
+    def test_heading_search_ignores_body_only_text(self):
+        results = search.search_headings(self.root, "只有正文")
+        self.assertEqual(results, [])
+
+    def test_heading_search_empty_query(self):
+        self.assertEqual(search.search_headings(self.root, ""), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,47 +2,71 @@
 
 `helpme` is a lightweight, SSH-friendly interactive help browser for a Linux
 server. It is a **single-file** Python program (`help.py`) with PEP 723 inline
-dependencies, run through `uv run --script`. It uses a single Markdown file, an
-in-memory curses TUI for navigation, and Rich for reading. `help --pick` is
-called from a Bash Readline widget and must only insert the chosen command into
-the shell input buffer.
+dependencies, run through `uv run --script`. It uses a single Markdown file and
+an in-memory **two-pane curses TUI**: a heading tree on the left and a live
+Markdown rendering of the selected category on the right. The command is
+`helpme` (not Bash's built-in `help`). Pressing Enter on a command prints it to
+stdout; the Ctrl+G Readline widget captures that stdout and inserts it into the
+shell input buffer.
 
 ## Target environment
 
 - Runtime: Ubuntu 24.04 (Python 3.12 via uv, Bash 5), used over SSH/tmux.
 - The dev machine is macOS; do not depend on Homebrew paths or macOS-only behavior.
 - Program itself must not require root.
-- Runtime deps are declared inline: `rich`, `markdown-it-py`. No fzf, questionary, Textual, database, web server, or background daemon.
+- Runtime deps are declared inline: `markdown-it-py`. No Rich, fzf, questionary, Textual, database, web server, or background daemon.
 - No venv or requirements.txt is needed in production; uv manages the script environment.
 
 ## Layout
 
 ```text
 help.py                 # single-file program + PEP 723 metadata
-help.md                 # ONLY content source
-shell/help.bash         # help function + Ctrl+G Readline widget
+help.example.md         # built-in example and default content source
+shell/help.bash         # helpme function + Ctrl+G Readline widget
 tests/                  # stdlib unittest suite
 ```
 
-`help.py` contains the parser, navigation, fuzzy search, state, Rich renderer,
-curses TUI, cache, and CLI. Keep it a single file; do not reintroduce a Python
-package or per-key external helper.
+`help.py` contains the parser, navigation, fuzzy search, state, content
+renderer, curses TUI, cache, and CLI. Keep it a single file; do not reintroduce
+a Python package or per-key external helper.
 
 ## Non-negotiable behaviors
 
-- `help.md` is read exactly once per process; never re-read it on key presses.
+- Configured Markdown files are read exactly once per process; never re-read
+  them on key presses.
 - Parsing stays in memory. The optional pickle cache is only a startup speedup.
-- `--pick` writes **only** the selected command to stdout. All UI/diagnostics go to stderr; never execute the command.
-- A normal `help` process cannot modify the parent shell's Readline buffer. Command insertion only works through Ctrl+G / `--pick`.
+- Enter on a command writes **only** that command to stdout. All UI/diagnostics go to stderr; never execute the command.
+- A normal `helpme` process cannot modify the parent shell's Readline buffer. Command insertion only works through Ctrl+G, whose widget captures stdout.
 - Cancellation must leave the existing Readline buffer untouched.
 - Inline code is not automatically executable; only marked entries produce commands.
 - No fzf or per-key subprocess helper. Navigation is in-process and immediate.
+
+## Document sources
+
+`SERVER_HELP_FILES` is a colon-separated list of Markdown paths. Relative paths
+resolve from the current working directory. Resolution order is:
+
+1. `--md` (single file, retained for command-line overrides)
+2. `SERVER_HELP_FILES` when it contains at least one non-empty path
+3. bundled `help.example.md`
+
+When `SERVER_HELP_FILES` is set, only those files load; the example is not
+added. Missing, unreadable, or unparseable files are fatal and report an
+explicit error instead of silently falling back.
+
+`parse_markdown_documents()` parses each file independently and wraps its tree
+in one top-level category. The wrapper title is the first `#` heading, or the
+file stem when there is no `#`. This prevents same-named headings in different
+files from merging and keeps every command bound to its original source node.
+Files keep their internal `##`/`###` hierarchy and order. `parse_markdown()`
+remains the single-document parser used by tests and by the multi-file wrapper.
 
 ## Markdown conventions and command marking
 
 | Syntax | Meaning |
 |---|---|
-| `##` | top-level category |
+| `#` | document top-level title (first one names the file's category) |
+| `##` | top-level category inside a document |
 | `###` | section |
 | `**bold**` | optional group inside a section |
 | `-` list item | help entry |
@@ -56,26 +80,52 @@ A command entry must end with the HTML comment marker:
 ```
 
 The command is the **last** `inline code` span in that item. The marker is
-invisible in Rich output and stripped before rendering/searching.
+invisible in rendered content and stripped before rendering/searching.
 
 ## Navigation model
 
-Navigation is a focused drill-down, not a permanently expanded tree:
+The UI is a persistent two-pane browser, not a focused drill-down:
 
-- Initial view: only top-level categories, all collapsed.
-- Enter on a container: focus it and show only its direct children, collapsed.
-- Enter on a command entry: pick it in `--pick`; in browse mode show its full content in Rich.
-- Right: expand inline in the current focused view; cursor stays.
-- Left: collapse; if it cannot collapse, return to the parent focus.
-- Backspace in navigation: always return to the parent focus. In search mode it deletes a query character.
-- Ctrl+R: root, fully collapsed.
-- Ctrl+S: case-insensitive fuzzy search over all nodes; Enter locates the node.
-- Ctrl+O: read current node in Rich.
-
-`visible_nodes(root, expanded, focus)` restricts the list to `focus.children`.
-Clear `expanded` when entering a new focus. Use `reveal_under(node, focus,
-expanded)`, not `reveal()`, when restoring a cursor: expanding the focus itself
-pollutes state.
+- Left pane: only Markdown headings (`category` and `section`). Initial view
+  expands each document wrapper so its `##` categories are visible; deeper
+  `###` sections stay collapsed.
+- Right pane: the full Markdown slice of the selected heading, rendered live.
+  Moving the left cursor updates the right pane immediately; Enter is not
+  required to view content.
+- Left focus: Up/Down moves headings. Right follows strict priority: expand a
+  collapsed heading; do nothing if already expanded; focus the right pane when
+  the heading has no child headings. Left collapses (or returns to the parent
+  when it cannot collapse); Enter only focuses the right pane (never expands or
+  enters a child); Backspace selects the parent heading.
+- Ctrl+A expands every heading that has heading children. Ctrl+E collapses all
+  headings, leaving only top-level nodes. Both preserve the cursor when
+  possible, otherwise move it to the nearest visible parent, and neither
+  changes pane focus nor the right pane's command/scroll state. Their hints
+  live in the top header, not the bottom status row.
+- Ctrl+R resets the outline to `default_expanded()` (document wrappers open,
+  showing `##` categories): it preserves pane focus and right-pane
+  command/scroll state, and moves a hidden cursor to its nearest visible
+  parent. It does not return to a fully collapsed root.
+- Right focus: Up/Down moves only between output commands, Enter prints the
+  selected command to stdout, Left/Backspace returns to the left pane.
+  PageUp/PageDown/Home/End and the wheel change only the scroll offset.
+- Switching focus to the right pane must not auto-scroll to the selected
+  command. Keep the current preview position; the first Up/Down then reveals
+  and moves the command selection.
+- Tab switches focus. Ctrl+T toggles mouse capture so native terminal
+  selection remains available. Esc exits.
+- Ctrl+S enters a lightweight search state in the bottom status bar. The scope
+  is fixed when search starts: left focus searches all headings, right focus
+  searches the current page's full rendered content. Results replace the
+  searched pane's content; the other pane and the two-column layout stay
+  visible.
+- `selected_command` and `scroll_offset` are independent state. Moving commands
+  auto-scrolls only to keep the selected command visible; scrolling never
+  changes the selected command.
+- `visible_nav_nodes(root, expanded)` is the left-pane list. Groups and entries
+  are never shown in the left tree.
+- Use `heading_ancestor()` / `expand_heading_path()` when restoring or locating
+  a node so a saved or searched heading is visible.
 
 ## curses TUI details
 
@@ -83,44 +133,101 @@ pollutes state.
   external per-key helper.
 - Use `curses.raw()` and handle Ctrl+C as key `\x03`; this also makes Ctrl+S
   work instead of being terminal XOFF.
-- **Critical:** in `--pick` mode stdout is a command-substitution pipe. Curses
-  must draw on `/dev/tty`. `Tui._redirect_tty()` dups `/dev/tty` over fds 0/1
-  until the TUI exits, then restores the originals before the command is
-  printed. Do not remove this.
-- Reading a body: save state, `curses.endwin()`, call the Rich `on_read`
-  callback, restore with `curses.reset_prog_mode()`, then redraw. Rich output
-  must go to the normal terminal so native mouse copy works.
-- `wait_for_enter()` must read one raw byte and restore termios; flush pending
-  escape bytes so they do not leak into the TUI.
-- Search is pure Python fuzzy matching; no external fuzzy finder.
-- Selected-row styling: fill the full row with xterm palette 236 (exact
-  `#303030`), draw a `▍` gutter in palette 172 (nearest 256-color to
-  `#d79921`), and keep all content text default foreground. Do not reintroduce
-  per-type colors. Terminals without 256 colors fall back to reverse video.
-- Icons: `▶` expandable/collapsed, `▼` expandable/expanded, `￭` non-command
-  item, `$` insertable command. Bold group labels and empty containers use
-  `￭`.
+- **Critical:** stdout may be a command-substitution pipe (Ctrl+G). Curses must
+  draw on `/dev/tty`. `Tui._redirect_tty()` dups `/dev/tty` over fds 0/1 until
+  the TUI exits, then restores the originals before the command is printed. Do
+  not remove this.
+- The right pane is the only content view. There is no separate full-screen
+  reading page and no `on_read` callback. Native copy is handled by `Ctrl+T`
+  (toggle mouse capture) or by the automatic release on drag.
+- Search is in-process and has two scopes. `search_headings()` fuzzy-matches
+  heading titles for left-focus search and keeps the breadcrumb only for
+  display. Right-focus search scans `self.content_lines` with case-insensitive
+  substring matching, so it covers the full current page rather than only
+  visible rows.
+- Search must not be a separate page. Render the input in the bottom row,
+  results in the searched pane, and keep the other pane visible. `Enter` jumps
+  to a result; `Esc` restores the pre-search snapshot (cursor, expanded set,
+  pane, command, scroll, left offset, notice). Search does not save state until
+  a result is applied. Searching a command only selects it; it never inserts.
+- `search_nodes()` remains a generic whole-tree fuzzy helper for tests/other
+  callers; the TUI search uses the scope-specific functions above.
+- Focus is shown by an accent-coloured border and a `●` title marker; the
+  unfocused pane uses a dim border and `○`.
+- Selected rows (left heading or right command) fill the full pane row with
+  xterm palette 236 (exact `#303030`), draw a `▍` gutter in palette 172
+  (nearest 256-color to `#d79921`), and keep all content text default
+  foreground. Inline code/commands use the single accent colour. Do not
+  reintroduce per-type colours. Terminals without 256 colors fall back to
+  reverse video.
+- Left icons: `▶` expandable/collapsed, `▼` expanded, `￭` leaf heading. Right
+  pane: `$` output command, `•` non-command entry, `│` code-block gutter,
+  `▎` subheading marker.
+- Mouse: `curses.mousemask(curses.ALL_MOUSE_EVENTS)`. Wheel up/down uses
+  `BUTTON4_PRESSED` / `BUTTON5_PRESSED` plus their clicked variants; wheel
+  events are accepted anywhere in the pane column. The left pane scrolls its
+  own offset, the right pane scrolls content only. Any left click focuses the
+  left pane; a click on a heading also selects it. Any right click focuses the
+  right pane; a click on a command also selects it. Ctrl+T releases mouse
+  capture for native copy. SGR, urxvt 1015 and raw X10 mouse sequences are all
+  parsed; `HELPME_DEBUG_INPUT=<path>` logs raw keys/mouse/escape sequences.
+- Do not treat a lone `\x1b` from `get_wch()` as an immediate quit. Curses
+  reports unrecognized SGR mouse, focus and bracketed-paste sequences as ESC.
+  `_read_escape_sequence()` drains the tail; `_handle_escape()` parses SGR
+  mouse events (wheel/click) and ignores unknown sequences. Click selection is
+  deferred until release and cancelled by drag. Drag/motion is ignored and
+  leaves mouse reporting enabled so wheel scrolling keeps working; use Ctrl+T
+  for native copy. Only a genuinely solitary ESC exits.
 
 ## Rendering gotchas
 
 `clean_markdown()` must not use `\s` around the marker regex: it eats the
 newline after each list item and merges the list. Use `[ \t]*` only.
 
-In `--pick`, containers with no child entries (for example a config-only group)
-are not insertable and must show a notice instead of opening a reading page;
-Ctrl+O is the explicit way to read them.
+The right pane is rendered from the selected node's Markdown slice by
+`build_content_lines()`. It preserves headings, bold group labels, paragraphs,
+list items, inline code, and fenced blocks. It also handles the GFM pieces that
+are useful in a terminal: strikethrough, underlined links, image-alt
+placeholders, ordered/nested lists, task-list checkboxes, and tables. It must
+not become a second command-details data structure. Each rendered line may
+carry only the id of the command entry it belongs to.
+
+`_CONTENT_MD` is the parser for the right pane: CommonMark plus `table` and
+`strikethrough`. Do not switch it to `gfm-like`; that preset enables linkify,
+which requires an extra dependency. Tables are compact text grids when they
+fit; in a narrow pane they fall back to a key/value layout so cells are not
+truncated.
+
+Map list-item tokens to entries by absolute source line
+(`node.start + token.map[0]`), not by order, so nested or skipped list items
+cannot shift command selection. Keep the `<!-- cmd -->` marker out of display
+and search text. The selected command's full wrapped block is highlighted.
+
+`help.example.md` ends with a `Markdown 渲染测试` category that exercises these
+elements. It is test content and can be removed without affecting the tool.
+
+A category with no output commands is not an error: the right pane still shows
+its content and PageUp/PageDown scroll it. Enter shows a notice.
 
 ## Cache and state
 
 - State: `~/.cache/server-help/state-<shell-pid>.json`.
-- Pass `$BASHPID` from the Bash widget; direct `help` falls back to `os.getppid()`.
-- `STATE_VERSION` is 2 and persists `focus`, `expanded`, and `cursor`. Version
-  1 files are ignored so upgrades start fully collapsed.
-- `default_expanded()` is empty; do not reintroduce auto-expanded categories.
-- Tree cache: `~/.cache/server-help/tree-v2-<sha1>.pickle`, keyed by the
-  `help.md` hash. It stores the whole `Node` tree with pickle (local
-  user-owned cache only). Corrupt/stale caches fall back to `parse_markdown`.
-- Bump `TREE_CACHE_VERSION` whenever the `Node` shape changes.
+- Pass `$BASHPID` from the Bash widget; direct `helpme` falls back to `os.getppid()`.
+- `STATE_VERSION` is 4 and persists `expanded`, `cursor`, `pane`, `command`,
+  `scroll`, and `left_offset`. Older versions are ignored so upgrades start
+  with document wrappers expanded.
+- `default_expanded()` expands only file/document wrapper nodes (nodes created
+  by `parse_markdown_documents`). Do not auto-expand content categories or
+  sections; the outline should open at the second heading level.
+- The saved cursor is always a heading. `command` is validated against the
+  right pane's command list on load; a stale command falls back to the first
+  visible command or None.
+- Tree cache: `~/.cache/server-help/tree-v4-<sha1>.pickle`, keyed by the
+  ordered document paths and contents. It stores the whole `Node` tree with
+  pickle (local user-owned cache only). Corrupt/stale caches fall back to
+  `parse_markdown_documents`.
+- Bump `TREE_CACHE_VERSION` whenever the `Node` shape or merged tree semantics
+  change.
 - State writes are atomic and failures are ignored so a read-only home does not
   break the tool.
 - `--reset` deletes only the current session's state.
@@ -132,7 +239,7 @@ subshell, not the interactive shell. Capture it first:
 
 ```bash
 local pid=$BASHPID
-cmd=$(uv run --script /opt/server-help/help.py --pick --shell-pid "$pid")
+cmd=$(helpme --shell-pid "$pid")
 READLINE_LINE="$cmd"
 READLINE_POINT=${#READLINE_LINE}
 ```
@@ -140,7 +247,7 @@ READLINE_POINT=${#READLINE_LINE}
 Register with `bind -x`; only modify `READLINE_LINE` when `$cmd` is non-empty.
 Verified end-to-end on Bash 5. macOS system Bash 3.2 does not honor the
 assignment, but that is not the target environment. Directly running
-`help --pick` only prints the command.
+`helpme` prints the selected command when Enter is pressed.
 
 `SERVER_HELP_HOME` is optional: if unset, `shell/help.bash` derives the repo
 root from `BASH_SOURCE`, so `source /path/to/helpme/shell/help.bash` works
@@ -150,33 +257,63 @@ without installing to `/opt`. `SERVER_HELP_UV` can override the uv executable.
 ## Commands
 
 ```bash
-uv run --script help.py                  # browse
-uv run --script help.py --pick           # widget mode
+uv run --script help.py                  # browse; Enter on a command prints it
 uv run --script help.py --reset          # clear this session's state
-uv run --script help.py --md other.md    # alternate content file
-uv run --with rich --with markdown-it-py python -m unittest discover -s tests -v
+uv run --script help.py --md other.md    # alternate single content file
+SERVER_HELP_FILES=a.md:b.md uv run --script help.py
+uv run --with markdown-it-py python -m unittest discover -s tests -v
 ```
 
-`SERVER_HELP_MD` also overrides the content path. The shebang
+`SERVER_HELP_FILES` selects one or more content files; `--md` remains as a
+single-file override. The shebang
 `#!/usr/bin/env -S uv run --script` allows `./help.py` when it is executable
 and uv is in PATH. Tests are stdlib `unittest` and cover parser tree shape,
-marker extraction, focused navigation, fuzzy search, state recovery, cache
-behavior, TUI actions, and `--pick` stdout purity.
+marker extraction, multi-file loading and title fallback, two-pane content
+rendering, command/scroll independence, scoped directory/page search,
+search-state restoration, state recovery, cache behavior, TUI actions, mouse
+logic, and selected-command stdout purity.
 
 ## Initial content policy
 
-`help.md` covers Docker, Nginx (Linux + macOS), terminal, tmux, screen, and Git.
-Preserve the corrections: `tmux kill-session` (not `kill-name`), a `/bin/sh`
-fallback for bash-less containers, and an explicit destructive warning for
-`docker system prune`.
+`help.example.md` covers Docker, Nginx (Linux + macOS), terminal, tmux, screen,
+and Git. Preserve the corrections: `tmux kill-session` (not `kill-name`), a
+`/bin/sh` fallback for bash-less containers, and an explicit destructive warning
+for `docker system prune`.
 
 ## Manual verification
 
-- `uv run --script help.py` opens; only top-level categories show initially;
-  Enter drills in, Right expands inline, Left/Backspace backs out.
-- The TUI redraws immediately on each key (in-process, no external process).
-- Search is case-insensitive and Enter locates the original node.
-- Reading exits to Rich, supports native mouse selection (Shift-drag in tmux),
-  and any key returns to the TUI.
+- `uv run --script help.py` opens with each document wrapper expanded to its
+  `##` categories (deeper sections collapsed) and the right pane showing the
+  selected heading's Markdown immediately. With no `SERVER_HELP_FILES`, the
+  document wrapper is the example document's `#` title.
+- `SERVER_HELP_FILES=a.md:b.md uv run --script help.py` shows two independent
+  top-level categories, in the same order as the environment variable. A file
+  without `#` uses its stem; a missing file prints an error and exits nonzero.
+- Up/Down in the left pane changes the right pane without pressing Enter.
+  Right expands a collapsed heading, is a no-op on an expanded heading, and
+  focuses the right pane on a leaf heading. Left collapses/returns to the
+  parent, Enter focuses the right pane without changing the outline, and
+  Backspace returns to the parent. In the right pane, Left/Backspace returns
+  focus to the outline.
+- Ctrl+A expands all outline levels; Ctrl+E collapses to top-level nodes and
+  moves a hidden cursor to its nearest visible parent. Ctrl+R restores the
+  startup outline depth without changing pane focus or right-pane state.
+- Tab moves focus; the focused pane has an accent border and `●`. Right pane
+  Up/Down skips notes/group labels and selects only `<!-- cmd -->` entries.
+  PageUp/PageDown, Home/End and the wheel scroll without changing selection.
+- Enter on a command prints it to stdout and exits. Ctrl+G captures that stdout
+  and inserts it into Readline, but never executes it.
+- Ctrl+S from the left pane searches headings only and shows full breadcrumb
+  paths; from the right pane it searches the current page's full content and
+  shows line/section hints. The input stays in the bottom bar, results replace
+  only the searched pane, and Esc restores the exact pre-search state.
+- Mouse: left wheel scrolls the outline, right wheel scrolls content. Any left
+  click focuses the outline; any right click focuses the content; clicks on a
+  heading/command also select it. Test over SSH + tmux with `set -g mouse on`.
+- Ctrl+T disables mouse capture; verify terminal-native drag selection/copy in
+  the right pane (Shift-drag if the terminal/tmux still claims the mouse).
+- Selecting a page-search result keeps right focus and scrolls to the match;
+  a matching command becomes selected but is not inserted. Selecting a
+  directory result keeps left focus and jumps to the heading.
 - Same SSH shell restores position after Esc; different shells stay independent.
-- Ctrl+G inserts but never executes; Esc leaves prior input intact.
+- Esc leaves prior Readline input intact; Ctrl+G inserts but never executes.

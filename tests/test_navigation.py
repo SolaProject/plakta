@@ -4,17 +4,21 @@ from help import (
     collapse,
     default_expanded,
     expand,
+    expand_heading_path,
     find_node,
     first_selectable,
     focus_parent,
+    heading_ancestor,
+    heading_parent,
     is_descendant,
     parent_target,
     resolve_focus,
     reveal,
     visible_index,
+    visible_nav_nodes,
     visible_nodes,
 )
-from help import parse_markdown
+from help import parse_markdown, parse_markdown_documents
 
 SAMPLE = """## 服务器维护
 
@@ -92,6 +96,47 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(visible_index(visible, self.root.children[1]), 1)
         self.assertIs(find_node(self.root, self.entry.id), self.entry)
         self.assertIs(first_selectable(self.root), self.root.children[0])
+
+    def test_visible_nav_nodes_only_shows_headings(self):
+        visible = visible_nav_nodes(self.root, set())
+        self.assertEqual(
+            [node.title for node, _depth in visible],
+            ["服务器维护", "终端操作"],
+        )
+        visible = visible_nav_nodes(self.root, {self.category.id})
+        self.assertEqual(
+            [node.title for node, _depth in visible],
+            ["服务器维护", "Docker", "终端操作"],
+        )
+        self.assertNotIn(self.entry.title, [node.title for node, _d in visible])
+
+    def test_heading_parent_and_ancestor(self):
+        self.assertIs(heading_parent(self.docker), self.category)
+        self.assertIsNone(heading_parent(self.category))
+        self.assertIs(heading_ancestor(self.group), self.docker)
+        self.assertIs(heading_ancestor(self.entry), self.docker)
+
+    def test_expand_heading_path_reveals_parent_category(self):
+        expanded = set()
+        expand_heading_path(self.docker, expanded)
+        self.assertIn(self.category.id, expanded)
+
+    def test_default_expanded_opens_document_wrappers_only(self):
+        root = parse_markdown_documents(
+            [
+                ("a.md", "# Doc A\n\n## Cat\n\n### Sec\n\n- x\n"),
+                ("b", "## Cat B\n\n- y\n"),
+            ]
+        )
+        expanded = default_expanded(root)
+        self.assertEqual({node.id for node in root.children}, expanded)
+        self.assertNotIn(root.children[0].children[0].id, expanded)
+
+        visible = visible_nav_nodes(root, expanded)
+        self.assertEqual(
+            [node.title for node, _depth in visible],
+            ["Doc A", "Cat", "b", "Cat B"],
+        )
 
 
 if __name__ == "__main__":
