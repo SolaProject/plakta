@@ -496,6 +496,57 @@ class TuiLogicTests(unittest.TestCase):
         self.assertEqual(app.pane, "right")
         self.assertEqual(app.selected_command_id, expected)
 
+    def test_native_click_uses_press_position_on_release_drift(self):
+        app = self.app
+        app.pane = "left"
+        app._ensure_content()
+        layout = app._layout()
+        visible = app._visible()
+        titles = [node.title for node, _depth in visible]
+        index_a = titles.index("A") - app.left_offset
+        index_b = titles.index("B") - app.left_offset
+        x = layout.left_x + 2
+        pressed = getattr(curses, "BUTTON1_PRESSED", 0)
+        released = getattr(curses, "BUTTON1_RELEASED", 0)
+        with patch(
+            "curses.getmouse",
+            return_value=(0, x, layout.inner_top + index_b, 0, pressed),
+        ):
+            app._handle_mouse()
+        with patch(
+            "curses.getmouse",
+            return_value=(0, x, layout.inner_top + index_a, 0, released),
+        ):
+            app._handle_mouse()
+        self.assertEqual(app.pane, "left")
+        self.assertEqual(app._selected_node().title, "B")
+
+    def test_native_drag_does_not_change_selection(self):
+        app = self.app
+        app.pane = "left"
+        app._ensure_content()
+        layout = app._layout()
+        visible = app._visible()
+        titles = [node.title for node, _depth in visible]
+        index_b = titles.index("B") - app.left_offset
+        x = layout.left_x + 2
+        before = app._selected_node().title
+        pressed = getattr(curses, "BUTTON1_PRESSED", 0)
+        released = getattr(curses, "BUTTON1_RELEASED", 0)
+        with patch(
+            "curses.getmouse",
+            return_value=(0, x, layout.inner_top + index_b, 0, pressed),
+        ):
+            app._handle_mouse()
+        with patch("curses.getmouse", side_effect=curses.error):
+            app._handle_mouse()
+        with patch(
+            "curses.getmouse",
+            return_value=(0, x, layout.inner_top, 0, released),
+        ):
+            app._handle_mouse()
+        self.assertEqual(app._selected_node().title, before)
+
     def test_right_wheel_scrolls_without_changing_command(self):
         app = self._make(LONG)
         app._screen_size = lambda: (12, 80)

@@ -1379,17 +1379,27 @@ HEADER_HINT = (
     "Ctrl+A 展开全部  Ctrl+E 折叠全部  Ctrl+T 鼠标  Esc 退出"
 )
 # Some Python curses builds (notably macOS) expose button 4 but omit button 5.
-# The fallback bit matches the ncurses button-5 pressed value used by Linux.
-MOUSE_WHEEL_UP = getattr(curses, "BUTTON4_PRESSED", 1 << 19) | getattr(
+# ncurses keeps a fixed ABI for these bits, so the fallbacks use the real
+# ncurses values (BUTTON4_PRESSED = 1 << 16, BUTTON5_PRESSED = 1 << 21) even
+# when a build does not export the constant names.  Guessing other bit
+# positions silently disables wheel scrolling in that direction.
+MOUSE_WHEEL_UP = getattr(curses, "BUTTON4_PRESSED", 1 << 16) | getattr(
     curses, "BUTTON4_CLICKED", 0
 )
-MOUSE_WHEEL_DOWN = getattr(curses, "BUTTON5_PRESSED", 1 << 23) | getattr(
+MOUSE_WHEEL_DOWN = getattr(curses, "BUTTON5_PRESSED", 1 << 21) | getattr(
     curses, "BUTTON5_CLICKED", 0
 )
-MOUSE_CLICK = (
+BUTTON1_PRESSED = getattr(curses, "BUTTON1_PRESSED", 0)
+BUTTON1_RELEASED = getattr(curses, "BUTTON1_RELEASED", 0)
+MOUSE_CLICKED_EVENTS = (
     getattr(curses, "BUTTON1_CLICKED", 0)
-    | getattr(curses, "BUTTON1_PRESSED", 0)
-    | getattr(curses, "BUTTON1_RELEASED", 0)
+    | getattr(curses, "BUTTON1_DOUBLE_CLICKED", 0)
+    | getattr(curses, "BUTTON1_TRIPLE_CLICKED", 0)
+)
+MOUSE_CLICK = (
+    BUTTON1_PRESSED
+    | BUTTON1_RELEASED
+    | getattr(curses, "BUTTON1_CLICKED", 0)
     | getattr(curses, "BUTTON1_DOUBLE_CLICKED", 0)
     | getattr(curses, "BUTTON1_TRIPLE_CLICKED", 0)
 )
@@ -1558,6 +1568,18 @@ class Tui:
                     pass
                 self._init_colors()
                 self._apply_mouse()
+                self._debug_log(
+                    "env",
+                    {
+                        "TERM": os.environ.get("TERM"),
+                        "curses": curses.version,
+                        "all_mouse_events": getattr(
+                            curses, "ALL_MOUSE_EVENTS", None
+                        ),
+                        "wheel_up": MOUSE_WHEEL_UP,
+                        "wheel_down": MOUSE_WHEEL_DOWN,
+                    },
+                )
                 while True:
                     self.draw()
                     try:
@@ -2300,7 +2322,7 @@ class Tui:
     # ---------------------------------------------------------------- keys
 
     def handle(self, key) -> Optional[str]:
-        if key != "\x1b":
+        if key != "\x1b" and key != curses.KEY_MOUSE:
             self._pending_mouse_click = None
         if key == curses.KEY_RESIZE:
             self.content_width = -1
@@ -2780,12 +2802,41 @@ class Tui:
         try:
             _mouse_id, x, y, _z, bstate = curses.getmouse()
         except curses.error:
+            # Motion/drag events carry no button state; drop any pending press
+            # so a drag never turns into a selection.
+            self._pending_mouse_click = None
             return
         self._debug_log("mouse", (x, y, bstate))
         wheel_up = bool(MOUSE_WHEEL_UP and bstate & MOUSE_WHEEL_UP)
         wheel_down = bool(MOUSE_WHEEL_DOWN and bstate & MOUSE_WHEEL_DOWN)
-        click = bool(bstate & MOUSE_CLICK)
-        self._process_mouse(x, y, wheel_up, wheel_down, click)
+        if wheel_up or wheel_down:
+            self._pending_mouse_click = None
+            self._process_mouse(x, y, wheel_up, wheel_down, False)
+            return
+        clicked = bool(bstate & MOUSE_CLICKED_EVENTS)
+        pressed = bool(bstate & BUTTON1_PRESSED)
+        released = bool(bstate & BUTTON1_RELEASED)
+        if clicked:
+            # ncurses coalesced press+release into a click; the coordinates
+            # are the only ones we have.
+            self._pending_mouse_click = None
+            self._process_mouse(x, y, False, False, True)
+            return
+        if pressed:
+            # Focus on press so pane switching always responds, but defer item
+            # selection to the release so a drag does not move the selection.
+            self._focus_pane_at(x, y)
+            self._pending_mouse_click = (x, y)
+        if released:
+            if self._pending_mouse_click is not None:
+                # Use the press coordinates: Windows Terminal and some
+                # trackpads can report the release one cell away from press.
+                px, py = self._pending_mouse_click
+                self._process_mouse(px, py, False, False, True)
+            self._pending_mouse_click = None
+        elif not pressed:
+            # Any other mouse report (motion/position) cancels a pending click.
+            self._pending_mouse_click = None
 
     def _focus_pane_at(self, x: int, y: int) -> None:
         """Focus the pane under a mouse press without selecting an item."""
