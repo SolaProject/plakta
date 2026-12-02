@@ -589,9 +589,22 @@ class TuiLogicTests(unittest.TestCase):
 
     def test_mouse_capture_can_be_toggled_for_native_copy(self):
         before = self.app.mouse_enabled
-        self.app._toggle_mouse()
+        with patch.object(self.app, "_write_tty"):
+            self.app._toggle_mouse()
         self.assertNotEqual(self.app.mouse_enabled, before)
         self.assertIn("鼠标", self.app.notice)
+
+    def test_mouse_enable_and_disable_send_separate_decset_sequences(self):
+        written = []
+        with patch.object(
+            self.app, "_write_tty", side_effect=written.append
+        ), patch("curses.mousemask"), patch("curses.mouseinterval"):
+            self.app.mouse_enabled = True
+            self.app._apply_mouse()
+            self.app.mouse_enabled = False
+            self.app._apply_mouse()
+        self.assertIn(b"\x1b[?1006h\x1b[?1000h", written)
+        self.assertIn(b"\x1b[?1006l\x1b[?1000l", written)
 
     def test_sgr_mouse_wheel_scrolls_instead_of_quitting(self):
         app = self._make(LONG)

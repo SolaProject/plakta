@@ -1404,6 +1404,14 @@ MOUSE_CLICK = (
     | getattr(curses, "BUTTON1_TRIPLE_CLICKED", 0)
 )
 
+# Explicit DECSET enable/disable.  Some remote terminfo entries (notably the
+# system ncurses on macOS) lack mouse support, and some terminals ignore the
+# combined "?1006;1000h" that ncurses emits.  Sending the two modes separately
+# makes the terminal report the mouse over SSH; the raw ESC fallback can decode
+# the events even when the remote curses cannot.
+MOUSE_ENABLE_SEQUENCE = b"\x1b[?1006h\x1b[?1000h"
+MOUSE_DISABLE_SEQUENCE = b"\x1b[?1006l\x1b[?1000l"
+
 # Some terminals (and tmux configurations) send the SGR extended mouse
 # protocol.  Curses does not always decode it, so a leading ESC would otherwise
 # be mistaken for the user pressing Esc and quit the UI.
@@ -1656,21 +1664,46 @@ class Tui:
             pass
 
     def _apply_mouse(self) -> None:
-        try:
-            if self.mouse_enabled:
+        if self.mouse_enabled:
+            try:
                 curses.mousemask(curses.ALL_MOUSE_EVENTS)
-                try:
-                    curses.mouseinterval(200)
-                except curses.error:
-                    pass
-            else:
+            except (curses.error, AttributeError):
+                pass
+            try:
+                curses.mouseinterval(200)
+            except (curses.error, AttributeError):
+                pass
+            self._write_tty(MOUSE_ENABLE_SEQUENCE)
+        else:
+            try:
                 curses.mousemask(0)
-                try:
-                    curses.flushinp()
-                except curses.error:
-                    pass
-        except (curses.error, AttributeError):
+            except (curses.error, AttributeError):
+                pass
+            try:
+                curses.flushinp()
+            except curses.error:
+                pass
+            self._write_tty(MOUSE_DISABLE_SEQUENCE)
+
+    def _write_tty(self, data: bytes) -> None:
+        """Write a control sequence straight to the terminal, never stdout.
+
+        stdout may be a command-substitution pipe (Ctrl+G widget).  Opening
+        /dev/tty keeps mouse-mode sequences out of the captured command.
+        """
+        try:
+            fd = os.open("/dev/tty", os.O_WRONLY)
+        except OSError:
+            return
+        try:
+            os.write(fd, data)
+        except OSError:
             pass
+        finally:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
     # ---------------------------------------------------------------- geometry
 
