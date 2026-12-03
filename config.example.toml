@@ -1,0 +1,77 @@
+# helpme runtime configuration
+#
+# Copy this file to:
+#   ~/.config/server-help/config.toml
+# or, when XDG_CONFIG_HOME is set:
+#   $XDG_CONFIG_HOME/server-help/config.toml
+#
+# Every field is optional. Missing or invalid fields keep the defaults below.
+
+# Shared styles for both panes.
+[style]
+# Accent color for headings, commands, borders, and highlighted matches.
+# Accepts #RRGGBB, #RGB, a 256-color index (0-255), or "default".
+accent_color = "#d79921"
+
+# Normal terminal foreground/background. Use "default" for the terminal's own.
+default_fg = "default"
+default_bg = "default"
+
+# Foreground/background of the selected outline/command/search row.
+selected_fg = "default"
+selected_bg = "#303030"
+
+# Selected-row gutter and search-result marker.
+selection_marker = "▍"
+search_marker = "▸"
+
+# Pane-title focus markers.
+focus_marker = "●"
+unfocused_marker = "○"
+
+# Outline pane styles.
+[style.outline]
+collapsed = "▶"
+expanded = "▼"
+leaf = "￭"
+# Width ratio (0.1-0.9) and minimum width (8-80 columns).
+ratio = 0.36
+min_width = 16
+
+# Preview pane styles.
+[style.preview]
+bullet = "•"          # normal list item
+command = "$"         # output command
+heading = "▎"         # subsection heading
+code_gutter = "│"     # fenced code block
+quote_gutter = "│"    # block quote
+rule = "─"            # horizontal rule
+# Foreground for non-command inline code. Insertable commands stay accented.
+inline_code_fg = "#AAAAAA"
+# Bold both the command marker ($) and the insertable command text.
+command_bold = true
+
+[keys]
+# Key names: esc, tab, enter, backspace, space, up, down, left, right,
+# home, end, pageup, pagedown, delete, insert, f1-f12,
+# ctrl+a ... ctrl+z, or a single character such as "e".
+quit = "esc"
+search = "ctrl+s"
+edit = "e"
+reset_outline = "ctrl+r"
+expand_all = "ctrl+a"
+collapse_all = "ctrl+e"
+toggle_mouse = "ctrl+t"
+toggle_pane = "tab"
+
+up = "up"
+down = "down"
+left = "left"
+right = "right"
+enter = "enter"
+backspace = "backspace"
+page_up = "pageup"
+page_down = "pagedown"
+home = "home"
+end = "end"
+clear_search = "ctrl+u"

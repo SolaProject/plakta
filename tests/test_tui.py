@@ -8,6 +8,9 @@ import help as state
 from help import (
     MOUSE_WHEEL_DOWN,
     MOUSE_WHEEL_UP,
+    AppConfig,
+    PreviewStyle,
+    StyleConfig,
     Tui,
     default_expanded,
     editor_argv,
@@ -117,6 +120,41 @@ class TuiLogicTests(unittest.TestCase):
         two = self.root.children[0].children[0].children[2].children[0]
         self.assertEqual(app.selected_command_id, two.id)
         self.assertNotEqual(app.selected_command_id, one.id)
+
+    def test_command_text_is_accented_but_inline_code_is_body_text(self):
+        app = self._make(SAMPLE)
+        self.assertEqual(app._style_attr("inline"), app.inline_attr)
+        self.assertEqual(app._style_attr("code"), app.inline_attr)
+        self.assertEqual(app._style_attr("command"), app.command_attr)
+        self.assertEqual(
+            app._style_attr("command_inline"), app.command_attr
+        )
+        self.assertEqual(
+            app._style_attr("inline", True), app.selected_attr
+        )
+        self.assertEqual(
+            app._style_attr("code", True), app.selected_attr
+        )
+        self.assertEqual(
+            app._style_attr("command", True), app.selected_command_attr
+        )
+        self.assertEqual(
+            app._style_attr("command_inline", True),
+            app.selected_command_attr,
+        )
+
+    def test_command_bold_option_controls_marker_and_code(self):
+        config = AppConfig(
+            style=StyleConfig(preview=PreviewStyle(command_bold=False))
+        )
+        app = Tui(
+            parse_markdown(SAMPLE),
+            state.state_path("123"),
+            "hash",
+            config=config,
+        )
+        self.assertEqual(app.command_attr, app.accent_attr)
+        self.assertEqual(app.selected_command_attr, app.selected_accent_attr)
 
     def test_page_scroll_does_not_change_selected_command(self):
         app = self._make(LONG)

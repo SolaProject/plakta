@@ -78,7 +78,76 @@ export SERVER_HELP_FILES="docs/server.md:docs/mac.md"
 
 `SERVER_HELP_FILES` 为空或未设置时使用 `help.example.md`。如果指定的文件不存在、无法读取或解析失败，程序会输出明确错误并退出，不会静默回退到示例文档。`--md` 仍可用于临时指定单个文件，并优先于环境变量。
 
-左右两栏初始宽度约为 36% / 64%。左侧“大纲”只显示 Markdown 标题（`##`、`###`），分组和命令条目都在右侧内容区展示。初始会展开每个文档标题，显示到二级标题（`##` 分类）；更深的 `###` 分组保持折叠。移动左侧选中项会立即刷新右侧，不需要按 Enter。切换到右侧时保持当前预览位置，不会自动滚动到命令；首次按 `↑/↓` 时才滚动并聚焦到可输出命令。
+## 外观与快捷键配置
+
+运行时样式和快捷键从以下文件读取：
+
+```text
+~/.config/server-help/config.toml
+```
+
+设置了 `XDG_CONFIG_HOME` 时使用 `$XDG_CONFIG_HOME/server-help/config.toml`。文件不存在时直接使用内置默认值。仓库中的 `config.example.toml` 是完整示例，复制到上述路径后按需修改即可：
+
+```bash
+mkdir -p ~/.config/server-help
+cp config.example.toml ~/.config/server-help/config.toml
+```
+
+可配置样式按通用、大纲栏和预览栏分组：
+
+### `[style]` 通用样式
+
+| 字段 | 说明 | 默认值 |
+|---|---|---|
+| `accent_color` | 强调色：标题、命令、边框、搜索高亮 | `#d79921` |
+| `default_fg` | 普通正文前景色 | `default` |
+| `default_bg` | 普通正文背景色 | `default` |
+| `selected_fg` | 选中行前景色 | `default` |
+| `selected_bg` | 选中行背景色 | `#303030` |
+| `selection_marker` | 选中行左侧强调符号 | `▍` |
+| `search_marker` | 搜索结果前缀 | `▸` |
+| `focus_marker` | 焦点面板标题标记 | `●` |
+| `unfocused_marker` | 失焦面板标题标记 | `○` |
+
+### `[style.outline]` 大纲栏
+
+| 字段 | 说明 | 默认值 |
+|---|---|---|
+| `collapsed` | 折叠图标 | `▶` |
+| `expanded` | 展开图标 | `▼` |
+| `leaf` | 叶子节点图标 | `￭` |
+| `ratio` | 宽度比例，范围 0.1–0.9 | `0.36` |
+| `min_width` | 最小宽度，范围 8–80 | `16` |
+
+### `[style.preview]` 预览栏
+
+| 字段 | 说明 | 默认值 |
+|---|---|---|
+| `bullet` | 普通列表项目符号 | `•` |
+| `command` | 可输出命令符号 | `$` |
+| `heading` | 子标题符号 | `▎` |
+| `code_gutter` | 代码块左侧标线 | `│` |
+| `quote_gutter` | 引用块左侧标线 | `│` |
+| `rule` | 分隔线字符 | `─` |
+| `inline_code_fg` | 行内代码与代码块的前景色 | `#AAAAAA` |
+| `command_bold` | 是否加粗 `$` 标记和可插入命令 | `true` |
+
+颜色支持 `#RRGGBB`、`#RGB`、256 色索引（`0`–`255`）或 `default`。终端不支持 256 色时会自动映射到可用的基础颜色。
+
+快捷键在 `[keys]` 表中配置，例如：
+
+```toml
+[keys]
+edit = "x"
+search = "ctrl+f"
+up = "k"
+down = "j"
+quit = "q"
+```
+
+支持 `esc`、`tab`、`enter`、`backspace`、`space`、方向键、`home`、`end`、`pageup`、`pagedown`、`delete`、`insert`、`f1`–`f12`、`ctrl+a`–`ctrl+z` 或单个字符。完整字段见 `config.example.toml`。配置项无效时保留该字段的默认值；TOML 格式错误时会在 stderr 提示并使用默认配置继续运行。
+
+左右两栏初始宽度默认约为 36% / 64%，可通过 `style.outline.ratio` 和 `style.outline.min_width` 调整。左侧“大纲”只显示 Markdown 标题（`##`、`###`），分组和命令条目都在右侧内容区展示。初始会展开每个文档标题，显示到二级标题（`##` 分类）；更深的 `###` 分组保持折叠。移动左侧选中项会立即刷新右侧，不需要按 Enter。切换到右侧时保持当前预览位置，不会自动滚动到命令；首次按 `↑/↓` 时才滚动并聚焦到可输出命令。
 
 | 按键 | 左侧大纲栏 | 右侧内容栏 |
 |---|---|---|
@@ -126,6 +195,8 @@ export SERVER_HELP_FILES="docs/server.md:docs/mac.md"
 ```
 
 命令取条目中**最后一个**行内代码。这样路径、快捷键、参数以及描述中的其他行内代码不会被误识别。标记在右侧内容、搜索和状态中均不可见。
+
+右侧渲染不显示反引号。非命令行内代码使用 `style.preview.inline_code_fg` 指定较暗的灰色文字，默认 `#AAAAAA`，不添加额外背景；代码块文字也使用同一颜色。命令条目最后一个行内代码（真正会被输出的命令）使用强调色，`style.preview.command_bold` 控制是否同时加粗命令前缀 `$` 和命令文本，默认开启；其他行内代码仍使用灰色文字。渲染层不会为行内代码额外添加或修改空白，命令原始内容保持不变。选中行时，普通行内代码和代码块文字使用 `selected_fg`，实际命令继续使用强调色和配置的加粗效果。
 
 ## 内容维护
 
@@ -177,13 +248,14 @@ uv run --with markdown-it-py \
   python -m unittest discover -s tests -v
 ```
 
-测试覆盖 Markdown 解析树、命令标记提取、多文件加载、外部编辑器调用与重新加载、双栏内容渲染、命令选择与滚动分离、分类/页面搜索、搜索状态恢复、缓存、TUI 动作和命令行输出。
+测试覆盖 Markdown 解析树、命令标记提取、多文件加载、外部编辑器调用与重新加载、样式/快捷键配置加载、双栏内容渲染、命令选择与滚动分离、分类/页面搜索、搜索状态恢复、缓存、TUI 动作和命令行输出。
 
 ## 结构
 
 ```text
 help.py                 # 单文件程序（PEP 723 内联依赖）
 help.example.md         # 内置示例文档（未配置时的默认内容源）
+config.example.toml     # 样式与快捷键配置示例
 shell/help.bash         # helpme 函数与 Ctrl+G Widget
 tests/                  # unittest
 ```

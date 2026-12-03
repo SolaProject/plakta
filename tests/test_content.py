@@ -125,6 +125,34 @@ class ContentRenderTests(unittest.TestCase):
         self.assertIn("inline", styles)
         self.assertIn("command", styles)
 
+    def test_inline_code_has_no_backticks(self):
+        rendered = "\n".join(self._text(line) for line in self.lines)
+        self.assertIn("docker ps", rendered)
+        self.assertIn("/etc/nginx", rendered)
+        self.assertNotIn("`", rendered)
+
+    def test_only_output_command_span_is_accented(self):
+        root = parse_markdown(
+            "## A\n\n"
+            "- 查看 `nginx` 状态：`systemctl status nginx` <!-- cmd -->\n"
+        )
+        lines = build_content_lines(root.children[0], 80)
+        spans = [span for line in lines for span in line.spans]
+        self.assertIn(
+            "nginx",
+            [span.text.strip() for span in spans if span.style == "inline"],
+        )
+        command_spans = [
+            span for span in spans if span.style == "command_inline"
+        ]
+        self.assertIn(
+            "systemctl status nginx",
+            [span.text.strip() for span in command_spans],
+        )
+        self.assertNotIn(
+            "nginx", [span.text.strip() for span in command_spans]
+        )
+
 
 class GfmRenderTests(unittest.TestCase):
     def setUp(self):

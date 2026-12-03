@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import curses
 import hashlib
 import json
@@ -26,6 +27,92 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from markdown_it import MarkdownIt
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.9/3.10 test runners
+    tomllib = None
+
+TOMLDecodeError = tomllib.TOMLDecodeError if tomllib is not None else ValueError
+
+
+def _strip_toml_comment(line: str) -> str:
+    quote = ""
+    escaped = False
+    output: List[str] = []
+    for char in line:
+        if escaped:
+            output.append(char)
+            escaped = False
+            continue
+        if char == "\\" and quote == '"':
+            output.append(char)
+            escaped = True
+            continue
+        if quote:
+            output.append(char)
+            if char == quote:
+                quote = ""
+            continue
+        if char in ('"', "'"):
+            quote = char
+            output.append(char)
+            continue
+        if char == "#":
+            break
+        output.append(char)
+    return "".join(output)
+
+
+def _parse_toml_value(value: str):
+    if value in ("true", "false"):
+        return value == "true"
+    if value[:1] in ('"', "'"):
+        try:
+            return ast.literal_eval(value)
+        except (SyntaxError, ValueError) as exc:
+            raise ValueError("无效字符串：{0}".format(value)) from exc
+    try:
+        return int(value, 0)
+    except ValueError:
+        pass
+    try:
+        return float(value)
+    except ValueError as exc:
+        raise ValueError("无效配置值：{0}".format(value)) from exc
+
+
+def _parse_toml(data: bytes) -> dict:
+    """Parse TOML, with a small fallback for Python versions before tomllib."""
+    text = data.decode("utf-8")
+    if tomllib is not None:
+        return tomllib.loads(text)
+    result: dict = {}
+    current = result
+    for line_number, raw_line in enumerate(text.splitlines(), start=1):
+        line = _strip_toml_comment(raw_line).strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip()
+            parts = [part.strip() for part in section.split(".")]
+            if not section or any(not part for part in parts):
+                raise ValueError("第 {0} 行：无效段落".format(line_number))
+            current = result
+            for part in parts:
+                current = current.setdefault(part, {})
+                if not isinstance(current, dict):
+                    raise ValueError("第 {0} 行：段落重复".format(line_number))
+            continue
+        if "=" not in line:
+            raise ValueError("第 {0} 行：缺少 =".format(line_number))
+        key, value = line.split("=", 1)
+        key = key.strip()
+        if not key:
+            raise ValueError("第 {0} 行：缺少键名".format(line_number))
+        current[key] = _parse_toml_value(value.strip())
+    return result
+
 
 # ---------- Parser ----------
 """Parse Markdown into a navigable content tree.
@@ -50,6 +137,418 @@ from typing import Iterable, List, Optional
 
 
 CMD_MARKER_RE = re.compile(r"^<!--\s*cmd\s*-->$", re.IGNORECASE)
+
+
+# ---------- Runtime configuration ----------
+
+DEFAULT_KEYS = {
+    "quit": "esc",
+    "search": "ctrl+s",
+    "edit": "e",
+    "reset_outline": "ctrl+r",
+    "expand_all": "ctrl+a",
+    "collapse_all": "ctrl+e",
+    "toggle_mouse": "ctrl+t",
+    "toggle_pane": "tab",
+    "up": "up",
+    "down": "down",
+    "left": "left",
+    "right": "right",
+    "enter": "enter",
+    "backspace": "backspace",
+    "page_up": "pageup",
+    "page_down": "pagedown",
+    "home": "home",
+    "end": "end",
+    "clear_search": "ctrl+u",
+}
+
+_KEY_ALIASES = {
+    "escape": "esc",
+    "return": "enter",
+    "bs": "backspace",
+    "pgup": "pageup",
+    "pgdn": "pagedown",
+    "page_up": "pageup",
+    "page_down": "pagedown",
+    "spacebar": "space",
+    "del": "delete",
+}
+
+
+def normalize_key_name(value) -> Optional[str]:
+    """Normalize a configured key name for comparison with curses input."""
+    if not isinstance(value, str):
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    token = raw.lower()
+    token = _KEY_ALIASES.get(token, token)
+    if token.startswith("^") and len(token) == 2:
+        token = "ctrl+" + token[1:]
+    elif token.startswith("c-") and len(token) == 3:
+        token = "ctrl+" + token[2:]
+    elif token.startswith("control-") and len(token) == 9:
+        token = "ctrl+" + token[8:]
+    if token.startswith("ctrl+") and len(token) == 6:
+        return token
+    if token in {
+        "esc",
+        "tab",
+        "enter",
+        "backspace",
+        "delete",
+        "insert",
+        "home",
+        "end",
+        "up",
+        "down",
+        "left",
+        "right",
+        "pageup",
+        "pagedown",
+        "space",
+        "ctrl+space",
+    }:
+        return token
+    if re.fullmatch(r"f(?:[1-9]|1[0-2])", token):
+        return token
+    if len(raw) == 1:
+        return raw.lower()
+    return token
+
+
+@dataclass
+class OutlineStyle:
+    collapsed: str = "▶"
+    expanded: str = "▼"
+    leaf: str = "￭"
+    ratio: float = 0.36
+    min_width: int = 16
+
+
+@dataclass
+class PreviewStyle:
+    bullet: str = "•"
+    command: str = "$"
+    heading: str = "▎"
+    code_gutter: str = "│"
+    quote_gutter: str = "│"
+    rule: str = "─"
+    inline_code_fg: object = "#AAAAAA"
+    command_bold: bool = True
+
+
+@dataclass
+class StyleConfig:
+    accent_color: object = "#d79921"
+    default_fg: object = "default"
+    default_bg: object = "default"
+    selected_fg: object = "default"
+    selected_bg: object = "#303030"
+    selection_marker: str = "▍"
+    search_marker: str = "▸"
+    focus_marker: str = "●"
+    unfocused_marker: str = "○"
+    outline: OutlineStyle = field(default_factory=OutlineStyle)
+    preview: PreviewStyle = field(default_factory=PreviewStyle)
+
+
+@dataclass
+class KeyBindings:
+    values: Dict[str, str] = field(default_factory=lambda: dict(DEFAULT_KEYS))
+
+    def key(self, action: str) -> str:
+        return self.values.get(action, DEFAULT_KEYS.get(action, ""))
+
+
+@dataclass
+class AppConfig:
+    style: StyleConfig = field(default_factory=StyleConfig)
+    keys: KeyBindings = field(default_factory=KeyBindings)
+    error: Optional[str] = None
+
+
+def default_config() -> AppConfig:
+    return AppConfig()
+
+
+def config_dir() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME")
+    if not base:
+        base = os.path.join(os.path.expanduser("~"), ".config")
+    return Path(base).expanduser() / "server-help"
+
+
+def config_path() -> Path:
+    return config_dir() / "config.toml"
+
+
+def _valid_color_value(value) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return -1 <= value <= 255
+    if not isinstance(value, str):
+        return False
+    token = value.strip().lower()
+    if token in ("default", "terminal", "none", "-1"):
+        return True
+    return bool(re.fullmatch(r"#?(?:[0-9a-f]{3}|[0-9a-f]{6})", token))
+
+
+def _normalize_color_value(value, fallback):
+    if not _valid_color_value(value):
+        return fallback
+    if isinstance(value, int):
+        return value
+    token = value.strip().lower()
+    if token in ("default", "terminal", "none", "-1"):
+        return "default"
+    if not token.startswith("#"):
+        token = "#" + token
+    if len(token) == 4:
+        token = "#" + "".join(char * 2 for char in token[1:])
+    return token
+
+
+def _coerce_ratio(value, fallback: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return fallback
+    if not (0.1 <= number <= 0.9):
+        return fallback
+    return number
+
+
+def _coerce_min_width(value, fallback: int) -> int:
+    if isinstance(value, bool):
+        return fallback
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return fallback
+    if not (8 <= number <= 80):
+        return fallback
+    return number
+
+
+def _coerce_symbol(value, fallback: str) -> str:
+    if not isinstance(value, str) or not value:
+        return fallback
+    return value
+
+
+def _coerce_bool(value, fallback: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        token = value.strip().lower()
+        if token in ("true", "yes", "on", "1"):
+            return True
+        if token in ("false", "no", "off", "0"):
+            return False
+    return fallback
+
+
+def load_config(path: Optional[Path] = None) -> AppConfig:
+    """Load ~/.config/server-help/config.toml, falling back per field."""
+    config = default_config()
+    path = Path(path).expanduser() if path is not None else config_path()
+    try:
+        with path.open("rb") as handle:
+            data = _parse_toml(handle.read())
+    except FileNotFoundError:
+        return config
+    except (OSError, TOMLDecodeError, ValueError, UnicodeError) as exc:
+        config.error = "无法读取配置文件 {0}：{1}".format(path, exc)
+        return config
+    if not isinstance(data, dict):
+        config.error = "配置文件格式无效：{0}".format(path)
+        return config
+
+    style = data.get("style")
+    if isinstance(style, dict):
+        config.style.accent_color = _normalize_color_value(
+            style.get("accent_color", config.style.accent_color),
+            config.style.accent_color,
+        )
+        config.style.default_bg = _normalize_color_value(
+            style.get("default_bg", config.style.default_bg),
+            config.style.default_bg,
+        )
+        config.style.selected_bg = _normalize_color_value(
+            style.get("selected_bg", config.style.selected_bg),
+            config.style.selected_bg,
+        )
+        config.style.default_fg = _normalize_color_value(
+            style.get("default_fg", config.style.default_fg),
+            config.style.default_fg,
+        )
+        config.style.selected_fg = _normalize_color_value(
+            style.get("selected_fg", config.style.selected_fg),
+            config.style.selected_fg,
+        )
+        for symbol_field in (
+            "selection_marker",
+            "search_marker",
+            "focus_marker",
+            "unfocused_marker",
+        ):
+            setattr(
+                config.style,
+                symbol_field,
+                _coerce_symbol(
+                    style.get(symbol_field, getattr(config.style, symbol_field)),
+                    getattr(config.style, symbol_field),
+                ),
+            )
+
+        outline = style.get("outline")
+        if isinstance(outline, dict):
+            for symbol_field in ("collapsed", "expanded", "leaf"):
+                setattr(
+                    config.style.outline,
+                    symbol_field,
+                    _coerce_symbol(
+                        outline.get(
+                            symbol_field,
+                            getattr(config.style.outline, symbol_field),
+                        ),
+                        getattr(config.style.outline, symbol_field),
+                    ),
+                )
+            ratio = outline.get("ratio", outline.get("width"))
+            if ratio is not None:
+                config.style.outline.ratio = _coerce_ratio(
+                    ratio, config.style.outline.ratio
+                )
+            config.style.outline.min_width = _coerce_min_width(
+                outline.get(
+                    "min_width", config.style.outline.min_width
+                ),
+                config.style.outline.min_width,
+            )
+
+        preview = style.get("preview")
+        if isinstance(preview, dict):
+            config.style.preview.inline_code_fg = _normalize_color_value(
+                preview.get(
+                    "inline_code_fg", config.style.preview.inline_code_fg
+                ),
+                config.style.preview.inline_code_fg,
+            )
+            config.style.preview.command_bold = _coerce_bool(
+                preview.get(
+                    "command_bold", config.style.preview.command_bold
+                ),
+                config.style.preview.command_bold,
+            )
+            for symbol_field in (
+                "bullet",
+                "command",
+                "heading",
+                "code_gutter",
+                "quote_gutter",
+                "rule",
+            ):
+                setattr(
+                    config.style.preview,
+                    symbol_field,
+                    _coerce_symbol(
+                        preview.get(
+                            symbol_field,
+                            getattr(config.style.preview, symbol_field),
+                        ),
+                        getattr(config.style.preview, symbol_field),
+                    ),
+                )
+
+    keys = data.get("keys")
+    if isinstance(keys, dict):
+        for action, value in keys.items():
+            if action not in DEFAULT_KEYS:
+                continue
+            normalized = normalize_key_name(value)
+            if normalized:
+                config.keys.values[action] = normalized
+    return config
+
+
+def _xterm_rgb(index: int) -> Tuple[int, int, int]:
+    if index < 16:
+        base = (
+            (0, 0, 0),
+            (128, 0, 0),
+            (0, 128, 0),
+            (128, 128, 0),
+            (0, 0, 128),
+            (128, 0, 128),
+            (0, 128, 128),
+            (192, 192, 192),
+            (128, 128, 128),
+            (255, 0, 0),
+            (0, 255, 0),
+            (255, 255, 0),
+            (0, 0, 255),
+            (255, 0, 255),
+            (0, 255, 255),
+            (255, 255, 255),
+        )
+        return base[index]
+    if index < 232:
+        value = index - 16
+        levels = (0, 95, 135, 175, 215, 255)
+        red = levels[value // 36]
+        green = levels[(value % 36) // 6]
+        blue = levels[value % 6]
+        return red, green, blue
+    gray = 8 + 10 * (index - 232)
+    return gray, gray, gray
+
+
+def _nearest_xterm_index(red: int, green: int, blue: int, limit: int = 256) -> int:
+    best_index = 0
+    best_distance = None
+    for index in range(limit):
+        r, g, b = _xterm_rgb(index)
+        distance = (r - red) ** 2 + (g - green) ** 2 + (b - blue) ** 2
+        if best_distance is None or distance < best_distance:
+            best_index = index
+            best_distance = distance
+    return best_index
+
+
+def resolve_curses_color(value, colors: int) -> int:
+    """Convert a configured color to a curses color index."""
+    if isinstance(value, str):
+        token = value.strip().lower()
+        if token in ("default", "terminal", "none"):
+            return -1
+        if token.startswith("#"):
+            token = token[1:]
+        if len(token) == 3:
+            token = "".join(char * 2 for char in token)
+        try:
+            red = int(token[0:2], 16)
+            green = int(token[2:4], 16)
+            blue = int(token[4:6], 16)
+        except (ValueError, IndexError):
+            return -1
+        limit = 256 if colors >= 256 else (16 if colors >= 16 else 8)
+        return _nearest_xterm_index(red, green, blue, limit)
+    if isinstance(value, int) and not isinstance(value, bool):
+        if value < 0:
+            return -1
+        if value < colors:
+            return value
+        limit = 256 if colors >= 256 else (16 if colors >= 16 else 8)
+        red, green, blue = _xterm_rgb(min(value, 255))
+        return _nearest_xterm_index(red, green, blue, limit)
+    return -1
+
 
 
 @dataclass
@@ -1175,6 +1674,8 @@ def _strip_span_prefix(spans: List[Span], count: int) -> List[Span]:
     return result
 
 
+
+
 def _render_table(
     tokens, start: int, width: int, lines: List[ContentLine]
 ) -> int:
@@ -1266,10 +1767,22 @@ def _render_table(
     return index
 
 
-def build_content_lines(node: Optional[Node], width: int) -> List[ContentLine]:
+def build_content_lines(
+    node: Optional[Node],
+    width: int,
+    bullet: str = "•",
+    style: Optional[StyleConfig] = None,
+) -> List[ContentLine]:
     """Render a node's Markdown slice into wrapped, styled lines."""
     if node is None:
         return []
+    markers = style if style is not None else StyleConfig()
+    bullet = markers.preview.bullet if style is not None else (bullet or "•")
+    command_marker = markers.preview.command or "$"
+    heading_marker = markers.preview.heading or "▎"
+    code_gutter = markers.preview.code_gutter or "│"
+    quote_gutter = markers.preview.quote_gutter or "│"
+    rule_marker = markers.preview.rule or "─"
     width = max(10, width)
     source = clean_markdown(node.content).replace("\t", "    ")
     if not source:
@@ -1305,7 +1818,7 @@ def build_content_lines(node: Optional[Node], width: int) -> List[ContentLine]:
                 skipped_own_heading = True
             elif inline is not None:
                 _append_blank(lines)
-                line_spans = [Span("▎ ", "accent")] + inline_spans(inline, "heading")
+                line_spans = [Span(heading_marker + " ", "accent")] + inline_spans(inline, "heading")
                 for wrapped in wrap_spans(line_spans, width):
                     lines.append(ContentLine(wrapped, "heading"))
             index += 1
@@ -1316,14 +1829,16 @@ def build_content_lines(node: Optional[Node], width: int) -> List[ContentLine]:
             if inline is not None:
                 if _is_bold_only(inline):
                     _append_blank(lines)
-                    for wrapped in wrap_spans(inline_spans(inline, "group"), width):
+                    for wrapped in wrap_spans(
+                        inline_spans(inline, "group"), width
+                    ):
                         lines.append(ContentLine(wrapped, "group"))
                 else:
                     _append_blank(lines)
                     line_spans = inline_spans(inline)
                     if quote_depth:
                         line_spans = [
-                            Span("│ " * quote_depth, "muted")
+                            Span((quote_gutter + " ") * quote_depth, "muted")
                         ] + line_spans
                     for wrapped in wrap_spans(line_spans, width):
                         lines.append(ContentLine(wrapped, "text"))
@@ -1364,7 +1879,7 @@ def build_content_lines(node: Optional[Node], width: int) -> List[ContentLine]:
                     marker = "{0}. ".format(context["next"])
                     context["next"] = int(context["next"]) + 1
                 else:
-                    marker = "• "
+                    marker = bullet + " "
 
                 relative_start = token.map[0] if token.map else -1
                 entry = entry_by_start.get(node.start + relative_start)
@@ -1377,8 +1892,14 @@ def build_content_lines(node: Optional[Node], width: int) -> List[ContentLine]:
                     task_marker = "☑ "
 
                 if command_id:
-                    prefix = Span(indent + "$ ", "command")
+                    prefix = Span(indent + command_marker + " ", "command")
                     item_spans = inline_spans(inline)
+                    # Only the last code span is the output command; other
+                    # inline code in the description stays ordinary text.
+                    for span in reversed(item_spans):
+                        if span.style == "inline":
+                            span.style = "command_inline"
+                            break
                 elif task_marker is not None:
                     prefix = Span(indent + task_marker, "muted")
                     item_spans = _strip_span_prefix(inline_spans(inline), 4)
@@ -1405,7 +1926,7 @@ def build_content_lines(node: Optional[Node], width: int) -> List[ContentLine]:
             _append_blank(lines)
             content = token.content.rstrip("\n")
             for code_line in content.split("\n"):
-                line_spans = [Span("│ ", "muted"), Span(code_line, "code")]
+                line_spans = [Span(code_gutter + " ", "muted"), Span(code_line, "code")]
                 for wrapped in wrap_spans(line_spans, width, hard=True):
                     lines.append(ContentLine(wrapped, "code"))
             index += 1
@@ -1417,7 +1938,11 @@ def build_content_lines(node: Optional[Node], width: int) -> List[ContentLine]:
             quote_depth = max(0, quote_depth - 1)
         elif token.type == "hr":
             _append_blank(lines)
-            lines.append(ContentLine([Span("─" * min(width, 24), "muted")], "rule"))
+            lines.append(
+                ContentLine(
+                    [Span(rule_marker * min(width, 24), "muted")], "rule"
+                )
+            )
         index += 1
 
     while lines and lines[-1].kind == "blank":
@@ -1452,6 +1977,92 @@ HEADER_HINT = (
     "Tab 焦点  e 编辑  Ctrl+S 搜索  Ctrl+R 重置大纲  "
     "Ctrl+A 展开全部  Ctrl+E 折叠全部  Ctrl+T 鼠标  Esc 退出"
 )
+
+_KEYCODE_NAMES = {
+    curses.KEY_UP: "up",
+    curses.KEY_DOWN: "down",
+    curses.KEY_LEFT: "left",
+    curses.KEY_RIGHT: "right",
+    curses.KEY_HOME: "home",
+    curses.KEY_END: "end",
+    curses.KEY_PPAGE: "pageup",
+    curses.KEY_NPAGE: "pagedown",
+    curses.KEY_ENTER: "enter",
+    curses.KEY_BACKSPACE: "backspace",
+    curses.KEY_DC: "delete",
+    curses.KEY_IC: "insert",
+}
+for _function_number in range(1, 13):
+    _function_key = getattr(curses, "KEY_F{0}".format(_function_number), None)
+    if _function_key is not None:
+        _KEYCODE_NAMES[_function_key] = "f{0}".format(_function_number)
+del _function_number, _function_key
+
+
+def key_token(key) -> Optional[str]:
+    """Normalize a curses key value into a config key token."""
+    if isinstance(key, int):
+        if key == 9:
+            return "tab"
+        if key in (10, 13):
+            return "enter"
+        if key == 27:
+            return "esc"
+        if key == 127:
+            return "backspace"
+        return _KEYCODE_NAMES.get(key)
+    if not isinstance(key, str):
+        return None
+    if key == "\x1b":
+        return "esc"
+    if key == "\t":
+        return "tab"
+    if key in ("\n", "\r"):
+        return "enter"
+    if key in ("\b", "\x7f"):
+        return "backspace"
+    if key == "\x00":
+        return "ctrl+space"
+    if len(key) == 1:
+        code = ord(key)
+        if 1 <= code <= 26:
+            return "ctrl+" + chr(ord("a") + code - 1)
+        if key == " ":
+            return "space"
+        return key.lower()
+    return None
+
+
+_KEY_LABELS = {
+    "esc": "Esc",
+    "tab": "Tab",
+    "enter": "Enter",
+    "backspace": "Backspace",
+    "delete": "Del",
+    "insert": "Ins",
+    "home": "Home",
+    "end": "End",
+    "up": "↑",
+    "down": "↓",
+    "left": "←",
+    "right": "→",
+    "pageup": "PgUp",
+    "pagedown": "PgDn",
+    "space": "Space",
+    "ctrl+space": "Ctrl+Space",
+}
+
+
+def display_key_name(token: str) -> str:
+    token = normalize_key_name(token) or ""
+    if token.startswith("ctrl+") and len(token) == 6:
+        return "Ctrl+" + token[-1].upper()
+    if token in _KEY_LABELS:
+        return _KEY_LABELS[token]
+    if re.fullmatch(r"f(?:[1-9]|1[0-2])", token):
+        return token.upper()
+    return token
+
 # Some Python curses builds (notably macOS) expose button 4 but omit button 5.
 # ncurses keeps a fixed ABI for these bits, so the fallbacks use the real
 # ncurses values (BUTTON4_PRESSED = 1 << 16, BUTTON5_PRESSED = 1 << 21) even
@@ -1592,11 +2203,15 @@ class Tui:
         state_path,
         md_hash: str,
         reload_documents: Optional[Callable[[], Tuple[Node, str]]] = None,
+        config: Optional[AppConfig] = None,
     ):
         self.root = root
         self.state_path = state_path
         self.md_hash = md_hash
         self.reload_documents = reload_documents
+        self.config = config or default_config()
+        self.style = self.config.style
+        self.keys = self.config.keys
 
         saved = load_state(state_path, root, md_hash)
         self.expanded = saved.expanded
@@ -1641,6 +2256,10 @@ class Tui:
         self.accent_attr = curses.A_BOLD
         self.focus_border_attr = curses.A_BOLD
         self.border_attr = curses.A_DIM
+        self.inline_attr = curses.A_DIM
+        bold_command = curses.A_BOLD if self.style.preview.command_bold else 0
+        self.command_attr = self.accent_attr | bold_command
+        self.selected_command_attr = self.selected_accent_attr | bold_command
 
         self._ensure_valid_cursor()
         # Pretend the saved cursor already owns the (not yet built) content so
@@ -1770,21 +2389,42 @@ class Tui:
             curses.use_default_colors()
         except curses.error:
             return
-        if curses.COLORS >= 256:
-            # xterm 256 palette: 236 is exactly #303030.  #d79921 has no exact
-            # entry; 172 (#d78700) is the closest orange/yellow.
-            try:
-                curses.init_pair(1, -1, 236)   # selected text, #303030 bg
-                curses.init_pair(2, 172, 236)  # accent block on same bg
-                curses.init_pair(3, 172, -1)   # accent on normal background
-                self.selected_attr = curses.color_pair(1)
-                self.selected_accent_attr = curses.color_pair(2)
-                self.accent_attr = curses.color_pair(3)
-                self.focus_border_attr = curses.color_pair(3) | curses.A_BOLD
-                self.border_attr = curses.A_DIM
-                return
-            except curses.error:
-                pass
+        colors = getattr(curses, "COLORS", 0)
+        accent = resolve_curses_color(self.style.accent_color, colors)
+        default_fg = resolve_curses_color(self.style.default_fg, colors)
+        default_bg = resolve_curses_color(self.style.default_bg, colors)
+        selected_fg = resolve_curses_color(self.style.selected_fg, colors)
+        selected_bg = resolve_curses_color(self.style.selected_bg, colors)
+        inline_fg = resolve_curses_color(
+            self.style.preview.inline_code_fg, colors
+        )
+        try:
+            # Make the configured foreground/background the pair-0 defaults so
+            # ordinary text and empty rows inherit them without per-span pairs.
+            curses.assume_default_colors(default_fg, default_bg)
+        except (AttributeError, curses.error):
+            pass
+        try:
+            curses.init_pair(1, selected_fg, selected_bg)  # selected text
+            curses.init_pair(2, accent, selected_bg)       # accent on selection
+            curses.init_pair(3, accent, default_bg)        # accent on body
+            curses.init_pair(4, inline_fg, default_bg)     # inline code
+            self.selected_attr = curses.color_pair(1)
+            self.selected_accent_attr = curses.color_pair(2)
+            self.accent_attr = curses.color_pair(3)
+            self.inline_attr = curses.color_pair(4)
+            bold_command = (
+                curses.A_BOLD if self.style.preview.command_bold else 0
+            )
+            self.command_attr = self.accent_attr | bold_command
+            self.selected_command_attr = (
+                self.selected_accent_attr | bold_command
+            )
+            self.focus_border_attr = curses.color_pair(3) | curses.A_BOLD
+            self.border_attr = curses.A_DIM
+            return
+        except curses.error:
+            pass
         try:
             curses.init_pair(1, curses.COLOR_YELLOW, -1)
             self.accent_attr = curses.color_pair(1)
@@ -1849,10 +2489,13 @@ class Tui:
         top = 1
         box_h = max(3, height - 2)
 
-        left_w = max(16, int(width * 0.36))
+        left_w = max(
+            self.style.outline.min_width,
+            int(width * self.style.outline.ratio),
+        )
         if width - left_w - 1 < 18:
-            left_w = max(12, width // 3)
-        left_w = min(left_w, max(12, width - 20))
+            left_w = max(self.style.outline.min_width, width // 3)
+        left_w = max(12, min(left_w, width - 21))
         right_x = left_w + 1
         right_w = max(10, width - right_x)
 
@@ -1902,18 +2545,26 @@ class Tui:
 
     def _style_attr(self, style: str, selected: bool = False) -> int:
         if selected:
-            if style in ("accent", "command", "inline"):
+            if style == "accent":
                 return self.selected_accent_attr
-            if style in ("muted", "code", "strike"):
+            if style in ("command", "command_inline"):
+                return self.selected_command_attr
+            if style in ("inline", "code"):
+                return self.selected_attr
+            if style in ("muted", "strike"):
                 return self.selected_attr | curses.A_DIM
             if style == "link":
                 return self.selected_attr | curses.A_UNDERLINE
             if style in ("bold", "heading", "group", "italic"):
                 return self.selected_attr | curses.A_BOLD
             return self.selected_attr
-        if style in ("accent", "command", "inline"):
+        if style == "accent":
             return self.accent_attr
-        if style in ("muted", "code", "strike"):
+        if style in ("command", "command_inline"):
+            return self.command_attr
+        if style in ("inline", "code"):
+            return self.inline_attr
+        if style in ("muted", "strike"):
             return curses.A_DIM
         if style == "link":
             return curses.A_UNDERLINE
@@ -1953,7 +2604,7 @@ class Tui:
             return
         self._fill(y, x, width, self.selected_attr if selected else 0)
         if selected:
-            self._safe(y, x, "▍", self.selected_accent_attr, 1)
+            self._safe(y, x, self.style.selection_marker, self.selected_accent_attr, 1)
             self._safe(y, x + 1, text, self.selected_attr, width - 1)
         else:
             self._safe(y, x + 1, text, 0, width - 1)
@@ -1961,7 +2612,7 @@ class Tui:
     def _draw_full_row(self, y: int, width: int, text: str, selected: bool) -> None:
         self._fill(y, 0, width, self.selected_attr if selected else 0)
         if selected:
-            self._safe(y, 0, "▍", self.selected_accent_attr, 1)
+            self._safe(y, 0, self.style.selection_marker, self.selected_accent_attr, 1)
             self._safe(y, 1, text, self.selected_attr, width - 1)
         else:
             self._safe(y, 0, text, 0, max(1, width - 1))
@@ -1983,11 +2634,30 @@ class Tui:
             self._safe(row, left + width - 1, "│", attr)
         self._safe(top + height - 1, left, "└" + "─" * (width - 2) + "┘", attr)
 
-        marker = "● " if focused else "○ "
+        marker = (
+            (self.style.focus_marker or "●") + " "
+            if focused
+            else (self.style.unfocused_marker or "○") + " "
+        )
         label = truncate_cells(marker + title, max(0, width - 5))
         if label:
             label_attr = self.focus_border_attr if focused else self.border_attr
             self._safe(top, left + 2, " " + label + " ", label_attr, width - 3)
+
+    def _header_hint(self) -> str:
+        return (
+            "{0} 焦点  {1} 编辑  {2} 搜索  {3} 重置大纲  "
+            "{4} 展开全部  {5} 折叠全部  {6} 鼠标  {7} 退出"
+        ).format(
+            display_key_name(self.keys.key("toggle_pane")),
+            display_key_name(self.keys.key("edit")),
+            display_key_name(self.keys.key("search")),
+            display_key_name(self.keys.key("reset_outline")),
+            display_key_name(self.keys.key("expand_all")),
+            display_key_name(self.keys.key("collapse_all")),
+            display_key_name(self.keys.key("toggle_mouse")),
+            display_key_name(self.keys.key("quit")),
+        )
 
     def draw(self) -> None:
         self.stdscr.erase()
@@ -2005,7 +2675,7 @@ class Tui:
         layout = self._layout()
         self._ensure_content(layout)
 
-        self._safe(0, 0, HEADER_HINT, curses.A_DIM, width - 1)
+        self._safe(0, 0, self._header_hint(), curses.A_DIM, width - 1)
 
         visible = self._visible()
         left_title = "大纲"
@@ -2062,7 +2732,7 @@ class Tui:
             )
             if selected:
                 self._fill(y, x, width, self.selected_attr)
-                self._safe(y, x, "▍", self.selected_accent_attr, 1)
+                self._safe(y, x, self.style.selection_marker, self.selected_accent_attr, 1)
                 self._draw_spans(y, x + 1, width - 1, line.spans, True)
             else:
                 self._fill(y, x, width, 0)
@@ -2090,15 +2760,35 @@ class Tui:
         command_index = self._command_index() + 1 if command_total else 0
 
         if self.pane == "left":
-            text = "大纲 {0}/{1} · Enter 预览 · ←/→ 折叠/展开 · Tab 右侧".format(
-                left_index, left_total
+            text = "大纲 {0}/{1} · {2} 预览 · {3}/{4} 折叠/展开 · {5} 右侧".format(
+                left_index,
+                left_total,
+                display_key_name(self.keys.key("enter")),
+                display_key_name(self.keys.key("left")),
+                display_key_name(self.keys.key("right")),
+                display_key_name(self.keys.key("toggle_pane")),
             )
         elif command_total:
             text = (
-                "命令 {0}/{1} · Enter 输出 · ←/Tab 大纲 · ↑↓ 选择 · PgUp/PgDn 滚动"
-            ).format(command_index, command_total)
+                "命令 {0}/{1} · {2} 输出 · {3}/{4} 大纲 · {5}{6} 选择 · {7}/{8} 滚动"
+            ).format(
+                command_index,
+                command_total,
+                display_key_name(self.keys.key("enter")),
+                display_key_name(self.keys.key("left")),
+                display_key_name(self.keys.key("toggle_pane")),
+                display_key_name(self.keys.key("up")),
+                display_key_name(self.keys.key("down")),
+                display_key_name(self.keys.key("page_up")),
+                display_key_name(self.keys.key("page_down")),
+            )
         else:
-            text = "该分类没有可输出命令 · ←/Tab 大纲 · PgUp/PgDn 滚动阅读"
+            text = "该分类没有可输出命令 · {0}/{1} 大纲 · {2}/{3} 滚动阅读".format(
+                display_key_name(self.keys.key("left")),
+                display_key_name(self.keys.key("toggle_pane")),
+                display_key_name(self.keys.key("page_up")),
+                display_key_name(self.keys.key("page_down")),
+            )
         if not self.mouse_enabled:
             text += " · 鼠标关"
         self._safe(height - 1, 0, text, curses.A_DIM, width - 1)
@@ -2115,7 +2805,7 @@ class Tui:
             # A resize rebuilt the wrapped lines; remap page results to them.
             self._update_search_results()
 
-        self._safe(0, 0, HEADER_HINT, curses.A_DIM, width - 1)
+        self._safe(0, 0, self._header_hint(), curses.A_DIM, width - 1)
 
         visible = self._visible()
         left_title = "大纲"
@@ -2168,7 +2858,7 @@ class Tui:
             selected = index == self.search_result_index
             if selected:
                 self._fill(y, x, width, self.selected_attr)
-                self._safe(y, x, "▍", self.selected_accent_attr, 1)
+                self._safe(y, x, self.style.selection_marker, self.selected_accent_attr, 1)
                 self._draw_spans(
                     y,
                     x + 1,
@@ -2204,7 +2894,9 @@ class Tui:
                 # Heading search matches the title, which is the tail of the
                 # breadcrumb; keep the tail so the match stays visible.
                 text = tail_truncate_cells(text, width - 2)
-            spans = [Span("▸ ", "accent")]
+            spans = [
+                Span((self.style.search_marker or "▸") + " ", "accent")
+            ]
             spans += self._highlight_text(
                 text, self.search_query, "text", "accent"
             )
@@ -2441,7 +3133,9 @@ class Tui:
         previous_id = self.content_node_id
         self.content_node_id = node_id
         self.content_width = width
-        self.content_lines = build_content_lines(node, width)
+        self.content_lines = build_content_lines(
+            node, width, style=self.style
+        )
         self.command_ids = []
         for line in self.content_lines:
             if line.command_id and line.command_id not in self.command_ids:
@@ -2481,13 +3175,16 @@ class Tui:
             child.kind in HEADING_KINDS for child in node.children
         )
         if has_headings:
-            return "▼" if node.id in self.expanded else "▶"
-        return "￭"
+            if node.id in self.expanded:
+                return self.style.outline.expanded or "▼"
+            return self.style.outline.collapsed or "▶"
+        return self.style.outline.leaf or "￭"
 
     # ---------------------------------------------------------------- keys
 
     def handle(self, key) -> Optional[str]:
-        if key != "\x1b" and key != curses.KEY_MOUSE:
+        token = key_token(key)
+        if token != "esc" and key != curses.KEY_MOUSE:
             self._pending_mouse_click = None
             self._last_click_at = None
         if key == curses.KEY_RESIZE:
@@ -2497,115 +3194,125 @@ class Tui:
             self._save()
             self.quit = True
             return None
-        if key == "\x1b":
+        if token == "esc":
             return self._handle_escape()
         if self.mode == "search":
             return self._handle_search(key)
         if key == curses.KEY_MOUSE:
             return self._handle_mouse()
-        if key in ("\t", 9):
+        if self._matches(token, "toggle_pane"):
             self._toggle_pane()
             return None
-        if key == "\x13":  # Ctrl+S
+        if self._matches(token, "search"):
             self._start_search()
             return None
-        if key == "\x12":  # Ctrl+R
+        if self._matches(token, "reset_outline"):
             self._reset_outline()
             return None
-        if key == "\x14":  # Ctrl+T
+        if self._matches(token, "toggle_mouse"):
             self._toggle_mouse()
             return None
-        if key == "\x01":  # Ctrl+A
+        if self._matches(token, "expand_all"):
             self._expand_all_outline()
             return None
-        if key == "\x05":  # Ctrl+E
+        if self._matches(token, "collapse_all"):
             self._collapse_all_outline()
             return None
-        if key == "e":
+        if self._matches(token, "edit"):
             self._edit_current_document()
+            return None
+        if self._matches(token, "quit"):
+            self._save()
+            self.quit = True
             return None
         if self.pane == "left":
             return self._handle_left(key)
         return self._handle_right(key)
 
+    def _matches(self, token: Optional[str], action: str) -> bool:
+        return token is not None and token == self.keys.key(action)
+
     def _is_enter(self, key) -> bool:
-        return key in (curses.KEY_ENTER, "\n", "\r")
+        return self._matches(key_token(key), "enter")
 
     def _is_backspace(self, key) -> bool:
-        return key in (curses.KEY_BACKSPACE, "\b", "\x7f")
+        return self._matches(key_token(key), "backspace")
 
     def _handle_left(self, key) -> Optional[str]:
-        if key == curses.KEY_UP:
+        token = key_token(key)
+        if self._matches(token, "up"):
             self._move_left(-1)
-        elif key == curses.KEY_DOWN:
+        elif self._matches(token, "down"):
             self._move_left(1)
-        elif key == curses.KEY_LEFT:
+        elif self._matches(token, "left"):
             self._collapse_or_parent()
-        elif key == curses.KEY_RIGHT:
+        elif self._matches(token, "right"):
             self._expand_node()
-        elif self._is_backspace(key):
+        elif self._matches(token, "backspace"):
             self._back_left()
-        elif self._is_enter(key):
+        elif self._matches(token, "enter"):
             self._toggle_pane()
-        elif key == curses.KEY_PPAGE:
+        elif self._matches(token, "page_up"):
             self._page_left(-1)
-        elif key == curses.KEY_NPAGE:
+        elif self._matches(token, "page_down"):
             self._page_left(1)
-        elif key == curses.KEY_HOME:
+        elif self._matches(token, "home"):
             self._left_edge(0)
-        elif key == curses.KEY_END:
+        elif self._matches(token, "end"):
             self._left_edge(-1)
         return None
 
     def _handle_right(self, key) -> Optional[str]:
-        if key == curses.KEY_UP:
+        token = key_token(key)
+        if self._matches(token, "up"):
             self._move_command(-1)
-        elif key == curses.KEY_DOWN:
+        elif self._matches(token, "down"):
             self._move_command(1)
-        elif key == curses.KEY_LEFT:
+        elif self._matches(token, "left"):
             self._toggle_pane()
-        elif self._is_backspace(key):
+        elif self._matches(token, "backspace"):
             self.pane = "left"
             self.notice = ""
             self._save()
-        elif self._is_enter(key):
+        elif self._matches(token, "enter"):
             return self._insert_selected()
-        elif key == curses.KEY_PPAGE:
+        elif self._matches(token, "page_up"):
             self._page_content(-1)
-        elif key == curses.KEY_NPAGE:
+        elif self._matches(token, "page_down"):
             self._page_content(1)
-        elif key == curses.KEY_HOME:
+        elif self._matches(token, "home"):
             self._content_edge(0)
-        elif key == curses.KEY_END:
+        elif self._matches(token, "end"):
             self._content_edge(-1)
         return None
 
     def _handle_search(self, key) -> Optional[str]:
-        if key == curses.KEY_UP:
+        token = key_token(key)
+        if self._matches(token, "up"):
             self._search_move(-1)
-        elif key == curses.KEY_DOWN:
+        elif self._matches(token, "down"):
             self._search_move(1)
-        elif self._is_enter(key):
+        elif self._matches(token, "enter"):
             self._apply_search_result()
-        elif self._is_backspace(key):
+        elif self._matches(token, "backspace"):
             if self.search_query:
                 self.search_query = self.search_query[:-1]
                 self._update_search_results()
-        elif key == "\x15":  # Ctrl+U
+        elif self._matches(token, "clear_search"):
             self.search_query = ""
             self._update_search_results()
-        elif key == curses.KEY_PPAGE:
+        elif self._matches(token, "page_up"):
             rows = self._layout().inner_rows
             self.search_offset -= max(1, rows - 1)
             self._clamp_search_offset(rows)
-        elif key == curses.KEY_NPAGE:
+        elif self._matches(token, "page_down"):
             rows = self._layout().inner_rows
             self.search_offset += max(1, rows - 1)
             self._clamp_search_offset(rows)
-        elif key == curses.KEY_HOME and self.search_results:
+        elif self._matches(token, "home") and self.search_results:
             self.search_result_index = 0
             self._ensure_search_result_visible()
-        elif key == curses.KEY_END and self.search_results:
+        elif self._matches(token, "end") and self.search_results:
             self.search_result_index = len(self.search_results) - 1
             self._ensure_search_result_visible()
         elif isinstance(key, str) and key.isprintable():
@@ -3096,7 +3803,11 @@ class Tui:
         for index, line in enumerate(self.content_lines):
             text = "".join(span.text for span in line.spans)
             if line.kind == "heading":
-                heading = text.lstrip("▎ ").strip()
+                heading_prefix = (self.style.preview.heading or "▎") + " "
+                heading = text
+                if heading.startswith(heading_prefix):
+                    heading = heading[len(heading_prefix):]
+                heading = heading.strip()
                 group = ""
             elif line.kind == "group":
                 group = text.strip()
@@ -3576,8 +4287,15 @@ def run(
     state_path,
     md_hash: str,
     reload_documents: Optional[Callable[[], Tuple[Node, str]]] = None,
+    config: Optional[AppConfig] = None,
 ) -> Optional[str]:
-    return Tui(root, state_path, md_hash, reload_documents=reload_documents).run()
+    return Tui(
+        root,
+        state_path,
+        md_hash,
+        reload_documents=reload_documents,
+        config=config,
+    ).run()
 
 
 # ---------- CLI ----------
@@ -3782,12 +4500,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("帮助文件没有可导航的标题：{0}".format(", ".join(map(str, md_paths))), file=sys.stderr)
         return 1
 
+    config = load_config()
+    if config.error:
+        print(config.error, file=sys.stderr)
+
     try:
         command = run(
             root=root,
             state_path=state_path(shell_pid),
             md_hash=md_hash,
             reload_documents=lambda: _reload_documents(md_paths),
+            config=config,
         )
     except KeyboardInterrupt:
         return 130

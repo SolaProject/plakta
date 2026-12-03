@@ -22,6 +22,7 @@ it into the shell input buffer.
 ```text
 help.py                 # single-file program + PEP 723 metadata
 help.example.md         # built-in example and default content source
+config.example.toml     # style + keybinding configuration example
 shell/help.bash         # helpme function + Ctrl+G Readline widget
 tests/                  # stdlib unittest suite
 ```
@@ -60,6 +61,41 @@ file stem when there is no `#`. This prevents same-named headings in different
 files from merging and keeps every command bound to its original source node.
 Files keep their internal `##`/`###` hierarchy and order. `parse_markdown()`
 remains the single-document parser used by tests and by the multi-file wrapper.
+
+## Runtime configuration
+
+Styles and keybindings come from `~/.config/server-help/config.toml` or
+`$XDG_CONFIG_HOME/server-help/config.toml`. A missing file means the built-in
+defaults (the previous hard-coded appearance and keys). `config.example.toml`
+in the repo documents every field. TOML is loaded with stdlib `tomllib` when
+available and a small fallback parser on older Python test runners.
+
+- Shared `[style]`: `accent_color`, `default_fg`, `default_bg`,
+  `selected_fg`, `selected_bg`, `selection_marker`, `search_marker`,
+  `focus_marker`, `unfocused_marker`.
+- `[style.outline]`: `collapsed`, `expanded`, `leaf`, `ratio`, `min_width`.
+- `[style.preview]`: `bullet`, `command`, `heading`, `code_gutter`,
+  `quote_gutter`, `rule`, `inline_code_fg`, `command_bold`.
+- Keep the dataclass model grouped (`StyleConfig.outline` /
+  `StyleConfig.preview`) and the TOML layout grouped; do not reintroduce a
+  flat `[style]` pile of pane-specific keys.
+- Colors accept `#RRGGBB`, `#RGB`, a 0–255 palette index, or `default`.
+  Convert hex/RGB to the nearest xterm palette entry; map to 16/8 colors when
+  the terminal cannot do 256. `default_fg`/`default_bg` must drive the pair-0
+  defaults via `curses.assume_default_colors`; selected fg/bg use their own
+  pair.
+- `style.outline.ratio` is clamped to 0.1–0.9 and `style.outline.min_width` to
+  8–80. The layout must still leave room for the right pane on narrow
+  terminals.
+- Key fields live in `[keys]`: quit, search, edit, reset_outline, expand_all,
+  collapse_all, toggle_mouse, toggle_pane, up, down, left, right, enter,
+  backspace, page_up, page_down, home, end, clear_search.
+- Normalize key names once (`esc`, `ctrl+s`, `pageup`, single characters) and
+  compare against `key_token()` for both string control keys and curses integer
+  constants. Invalid fields keep their defaults; malformed TOML reports to
+  stderr and falls back to defaults without breaking the TUI.
+- Header/footer hints should use the configured key names via
+  `display_key_name()`, not hard-coded defaults.
 
 ## Markdown conventions and command marking
 
@@ -158,14 +194,14 @@ The UI is a persistent two-pane browser, not a focused drill-down:
 - Focus is shown by an accent-coloured border and a `●` title marker; the
   unfocused pane uses a dim border and `○`.
 - Selected rows (left heading or right command) fill the full pane row with
-  xterm palette 236 (exact `#303030`), draw a `▍` gutter in palette 172
-  (nearest 256-color to `#d79921`), and keep all content text default
-  foreground. Inline code/commands use the single accent colour. Do not
-  reintroduce per-type colours. Terminals without 256 colors fall back to
-  reverse video.
+  the configured `selected_bg` (default xterm 236 / `#303030`), draw the
+  configured `selection_marker` (default `▍`) in `accent_color`, and keep all
+  content text default foreground. Inline code/commands use the single
+  configured accent colour. Do not reintroduce per-type colours. Terminals
+  without 256 colors fall back to reverse video.
 - Left icons: `▶` expandable/collapsed, `▼` expanded, `￭` leaf heading. Right
-  pane: `$` output command, `•` non-command entry, `│` code-block gutter,
-  `▎` subheading marker.
+  pane: `$` output command, configured `bullet` (default `•`) for non-command
+  entries, `│` code-block gutter, `▎` subheading marker.
 - Mouse: `curses.mousemask(curses.ALL_MOUSE_EVENTS)`. Wheel up/down uses
   `BUTTON4_PRESSED` / `BUTTON5_PRESSED` plus their clicked variants; wheel
   events are accepted anywhere in the pane column. The left pane scrolls its
@@ -236,6 +272,20 @@ Map list-item tokens to entries by absolute source line
 (`node.start + token.map[0]`), not by order, so nested or skipped list items
 cannot shift command selection. Keep the `<!-- cmd -->` marker out of display
 and search text. The selected command's full wrapped block is highlighted.
+
+Inline code is rendered without backticks or a custom background. Non-command
+inline code and fenced code blocks use `style.preview.inline_code_fg` (default
+`#AAAAAA`). The last inline code span of a marked command entry is styled
+`command_inline`: accent foreground plus the configured `command_bold` weight,
+so it remains visibly both code and command. The command prefix `$` uses the
+same `command_attr`/`selected_command_attr` as the command text, so
+`command_bold` controls both together. Every other inline code span stays
+`inline`. Do not add or recolor whitespace around inline code; the renderer must
+not invent padding or change `Node.command`, Markdown source, or existing
+spaces. On a selected row, use `selected_fg` for ordinary inline code and code
+blocks, and keep the actual command accent plus configured bold. Preserve the
+code/command distinction when changing `inline_spans()` or command-item
+rendering.
 
 `help.example.md` ends with a `Markdown 渲染测试` category that exercises these
 elements. It is test content and can be removed without affecting the tool.
@@ -323,6 +373,11 @@ for `docker system prune`.
 - `SERVER_HELP_FILES=a.md:b.md uv run --script help.py` shows two independent
   top-level categories, in the same order as the environment variable. A file
   without `#` uses its stem; a missing file prints an error and exits nonzero.
+- Copy `config.example.toml` to `~/.config/server-help/config.toml`, change
+  colors, preview markers (`style.preview.bullet`, `command`, `heading`,
+  gutters), outline icons, search/focus markers, `style.outline.ratio`, and a
+  key such as `edit`; verify the appearance/key work without restarting code
+  changes. A missing config must reproduce the built-in look and keys exactly.
 - Up/Down in the left pane changes the right pane without pressing Enter.
   Right expands a collapsed heading, is a no-op on an expanded heading, and
   focuses the right pane on a leaf heading. Left collapses/returns to the

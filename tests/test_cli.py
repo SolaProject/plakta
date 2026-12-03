@@ -187,6 +187,21 @@ class DocumentSourceTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual([child.title for child in roots[0].children], ["相对路径"])
 
+    def test_main_loads_runtime_config_and_passes_it_to_tui(self):
+        config_path = self.root / "config" / "server-help" / "config.toml"
+        config_path.parent.mkdir(parents=True)
+        config_path.write_text(
+            '[style.preview]\nbullet = "*"\n[keys]\nedit = "x"\n',
+            encoding="utf-8",
+        )
+        os.environ["XDG_CONFIG_HOME"] = str(self.root / "config")
+        captured = {}
+        with patch("help.run", side_effect=lambda **kwargs: captured.update(kwargs)):
+            code = cli.main(["--shell-pid", "123"])
+        self.assertEqual(code, 0)
+        self.assertEqual(captured["config"].style.preview.bullet, "*")
+        self.assertEqual(captured["config"].keys.key("edit"), "x")
+
     def test_main_provides_a_reload_callback_for_the_editor(self):
         path = self._write(
             "doc.md", "# Old\n\n## Cat\n\n- c: `echo old` <!-- cmd -->\n"
