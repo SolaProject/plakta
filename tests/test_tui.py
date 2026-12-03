@@ -319,7 +319,7 @@ class TuiLogicTests(unittest.TestCase):
         self.app._toggle_pane()
         self.assertEqual(self.app.command_ids, [])
         self.assertIsNone(self.app._insert_selected())
-        self.assertIn("没有", self.app.notice)
+        self.assertIn("No output", self.app.notice)
 
     def test_directory_search_only_returns_headings_with_paths(self):
         self.app._start_search()
@@ -502,7 +502,7 @@ class TuiLogicTests(unittest.TestCase):
         ):
             self.app._handle_mouse()
         self.assertEqual(self.app.pane, "right")
-        self.assertIn("焦点", self.app.notice)
+        self.assertIn("Focus", self.app.notice)
 
     def test_double_click_still_focuses_right_pane(self):
         self.app.pane = "left"
@@ -758,7 +758,7 @@ class TuiLogicTests(unittest.TestCase):
         with patch.object(self.app, "_write_tty"):
             self.app._toggle_mouse()
         self.assertNotEqual(self.app.mouse_enabled, before)
-        self.assertIn("鼠标", self.app.notice)
+        self.assertIn("Mouse", self.app.notice)
 
     def test_mouse_enable_and_disable_send_separate_decset_sequences(self):
         written = []
@@ -1140,7 +1140,7 @@ class EditFeatureTests(unittest.TestCase):
         suspend.assert_called_once_with()
         resume.assert_called_once_with()
         self.assertIs(app.root, root)
-        self.assertIn("无法启动编辑器", app.notice)
+        self.assertIn("Could not start editor", app.notice)
 
 
 if __name__ == "__main__":

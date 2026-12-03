@@ -168,7 +168,7 @@ class GfmRenderTests(unittest.TestCase):
     def test_inline_gfm_styles(self):
         for style in ("bold", "italic", "strike", "link", "inline"):
             self.assertIn(style, self.styles)
-        self.assertIn("[图片] 替代文字", self.rendered)
+        self.assertIn("[Image] 替代文字", self.rendered)
 
     def test_nested_ordered_and_task_lists(self):
         self.assertIn("1. 第一步", self.rendered)

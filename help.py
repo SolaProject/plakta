@@ -71,7 +71,7 @@ def _parse_toml_value(value: str):
         try:
             return ast.literal_eval(value)
         except (SyntaxError, ValueError) as exc:
-            raise ValueError("无效字符串：{0}".format(value)) from exc
+            raise ValueError("invalid string: {0}".format(value)) from exc
     try:
         return int(value, 0)
     except ValueError:
@@ -79,7 +79,7 @@ def _parse_toml_value(value: str):
     try:
         return float(value)
     except ValueError as exc:
-        raise ValueError("无效配置值：{0}".format(value)) from exc
+        raise ValueError("invalid config value: {0}".format(value)) from exc
 
 
 def _parse_toml(data: bytes) -> dict:
@@ -97,19 +97,19 @@ def _parse_toml(data: bytes) -> dict:
             section = line[1:-1].strip()
             parts = [part.strip() for part in section.split(".")]
             if not section or any(not part for part in parts):
-                raise ValueError("第 {0} 行：无效段落".format(line_number))
+                raise ValueError("line {0}: invalid section".format(line_number))
             current = result
             for part in parts:
                 current = current.setdefault(part, {})
                 if not isinstance(current, dict):
-                    raise ValueError("第 {0} 行：段落重复".format(line_number))
+                    raise ValueError("line {0}: duplicate section".format(line_number))
             continue
         if "=" not in line:
-            raise ValueError("第 {0} 行：缺少 =".format(line_number))
+            raise ValueError("line {0}: missing =".format(line_number))
         key, value = line.split("=", 1)
         key = key.strip()
         if not key:
-            raise ValueError("第 {0} 行：缺少键名".format(line_number))
+            raise ValueError("line {0}: missing key name".format(line_number))
         current[key] = _parse_toml_value(value.strip())
     return result
 
@@ -263,8 +263,191 @@ class KeyBindings:
         return self.values.get(action, DEFAULT_KEYS.get(action, ""))
 
 
+DEFAULT_LANGUAGE = "en"
+SUPPORTED_LANGUAGES = ("en", "zh-CN")
+
+TRANSLATIONS = {
+    "en": {
+        "header_hint": (
+            "{toggle_pane} Focus  {edit} Edit  {search} Search  "
+            "{reset_outline} Reset outline  {expand_all} Expand all  "
+            "{collapse_all} Collapse all  {toggle_mouse} Mouse  {quit} Quit"
+        ),
+        "terminal_too_small": "Terminal too small (minimum 40x7)",
+        "outline": "Outline",
+        "content": "Content",
+        "outline_count": "Outline {index}/{total}",
+        "content_empty": "(This section has no body content)",
+        "footer_left": (
+            "Outline {index}/{total} · {enter} Preview · "
+            "{left}/{right} Collapse/Expand · {toggle_pane} Right pane"
+        ),
+        "footer_commands": (
+            "Command {index}/{total} · {enter} Output · "
+            "{left}/{toggle_pane} Outline · {up}{down} Select · "
+            "{page_up}/{page_down} Scroll"
+        ),
+        "footer_no_commands": (
+            "No output commands in this section · {left}/{toggle_pane} Outline · "
+            "{page_up}/{page_down} Scroll"
+        ),
+        "mouse_off_suffix": " · Mouse off",
+        "search_outline_title": "Search outline {index}/{total}",
+        "search_page_title": "Search page {index}/{total}",
+        "search_scope_outline": "Search outline",
+        "search_scope_page": "Search page",
+        "search_empty": "Type a keyword to search",
+        "search_no_match": "No matching results",
+        "search_placeholder": "  Type a keyword",
+        "search_hints": "  ↑↓ Select  Enter Jump  Esc Cancel",
+        "expanded": "Expanded: {title}",
+        "collapsed": "Collapsed: {title}",
+        "returned": "Returned to: {title}",
+        "at_root": "Already at root",
+        "expanded_all": "Expanded all headings",
+        "collapsed_all": "Collapsed all headings",
+        "reset_outline": "Outline reset",
+        "no_commands_scroll": (
+            "This section has no output commands; scroll to read"
+        ),
+        "no_commands": "This section has no output commands",
+        "no_commands_now": "No output commands available",
+        "no_document": "Current content has no associated Markdown file",
+        "no_reload": "This session has no document reload configured",
+        "editor_failed": "Could not start editor {editor}: {error}",
+        "reload_failed": "Reload after editing failed: {error}",
+        "editor_exit_reload": (
+            "Editor exited with status {status}; reloaded: {path}"
+        ),
+        "reloaded": "Reloaded: {path}",
+        "line_location": "Line {line} · {location}",
+        "line_only": "Line {line}",
+        "located": "Located: {target}",
+        "focus_left": "Focus: left outline",
+        "focus_right": "Focus: right content",
+        "mouse_enabled": "Mouse enabled",
+        "mouse_disabled": (
+            "Mouse disabled; terminal-native selection/copy is available"
+        ),
+        "image_placeholder": "[Image] {alt}",
+        "image_no_description": "no description",
+        "column_label": "Column {column}",
+        "read_error": "Could not read help file {path}: {error}",
+        "reload_read_error": "Could not re-read help files",
+        "parse_error": "Could not parse help files: {error}",
+        "no_headings": "Help files contain no navigable headings: {paths}",
+        "reset_state_done": "Reset browse state: {path}",
+        "reset_state_missing": "No browse state found: {path}",
+        "cli_description": "Interactive Linux server help browser (curses, two panes)",
+        "cli_reset_help": "Delete the saved browse state for this shell session",
+        "cli_shell_pid_help": (
+            "PID of the current interactive shell (defaults to the parent PID)"
+        ),
+        "cli_md_help": "Help Markdown path (overrides SERVER_HELP_FILES)",
+        "config_read_error": "Could not read configuration file {path}: {error}",
+        "config_invalid": "Invalid configuration file: {path}",
+    },
+    "zh-CN": {
+        "header_hint": (
+            "{toggle_pane} 焦点  {edit} 编辑  {search} 搜索  "
+            "{reset_outline} 重置大纲  {expand_all} 展开全部  "
+            "{collapse_all} 折叠全部  {toggle_mouse} 鼠标  {quit} 退出"
+        ),
+        "terminal_too_small": "终端太小（至少 40×7）",
+        "outline": "大纲",
+        "content": "内容",
+        "outline_count": "大纲 {index}/{total}",
+        "content_empty": "（此分类没有正文内容）",
+        "footer_left": (
+            "大纲 {index}/{total} · {enter} 预览 · "
+            "{left}/{right} 折叠/展开 · {toggle_pane} 右侧"
+        ),
+        "footer_commands": (
+            "命令 {index}/{total} · {enter} 输出 · "
+            "{left}/{toggle_pane} 大纲 · {up}{down} 选择 · "
+            "{page_up}/{page_down} 滚动"
+        ),
+        "footer_no_commands": (
+            "该分类没有可输出命令 · {left}/{toggle_pane} 大纲 · "
+            "{page_up}/{page_down} 滚动阅读"
+        ),
+        "mouse_off_suffix": " · 鼠标关",
+        "search_outline_title": "搜索目录 {index}/{total}",
+        "search_page_title": "搜索当前页面 {index}/{total}",
+        "search_scope_outline": "搜索目录",
+        "search_scope_page": "搜索当前页面",
+        "search_empty": "输入关键词开始搜索",
+        "search_no_match": "没有匹配结果",
+        "search_placeholder": "  输入关键词",
+        "search_hints": "  ↑↓ 选择  Enter 跳转  Esc 取消",
+        "expanded": "已展开：{title}",
+        "collapsed": "已折叠：{title}",
+        "returned": "已返回：{title}",
+        "at_root": "已在根目录",
+        "expanded_all": "已展开所有大纲",
+        "collapsed_all": "已折叠所有大纲",
+        "reset_outline": "已重置大纲视图",
+        "no_commands_scroll": "该分类没有可输出命令；可滚动阅读",
+        "no_commands": "该分类没有可输出命令",
+        "no_commands_now": "当前没有可输出命令",
+        "no_document": "当前内容没有关联的 Markdown 文件",
+        "no_reload": "当前会话未配置文档重新加载",
+        "editor_failed": "无法启动编辑器 {editor}：{error}",
+        "reload_failed": "编辑后重新加载失败：{error}",
+        "editor_exit_reload": "编辑器退出状态 {status}；已重新加载：{path}",
+        "reloaded": "已重新加载：{path}",
+        "line_location": "第 {line} 行 · {location}",
+        "line_only": "第 {line} 行",
+        "located": "已定位：{target}",
+        "focus_left": "焦点：左侧大纲",
+        "focus_right": "焦点：右侧内容",
+        "mouse_enabled": "鼠标已启用",
+        "mouse_disabled": "鼠标已关闭；现在可用终端原生鼠标选择复制",
+        "image_placeholder": "[图片] {alt}",
+        "image_no_description": "无描述",
+        "column_label": "列{column}",
+        "read_error": "无法读取帮助文件 {path}：{error}",
+        "reload_read_error": "无法重新读取帮助文件",
+        "parse_error": "解析帮助文件失败：{error}",
+        "no_headings": "帮助文件没有可导航的标题：{paths}",
+        "reset_state_done": "已重置浏览状态：{path}",
+        "reset_state_missing": "没有找到浏览状态：{path}",
+        "cli_description": "Linux 服务器交互式帮助工具（curses 双栏）",
+        "cli_reset_help": "删除当前 Shell 会话保存的浏览状态",
+        "cli_shell_pid_help": "当前交互式 Shell 的 PID（默认使用父进程 PID）",
+        "cli_md_help": "帮助 Markdown 文件路径（覆盖 SERVER_HELP_FILES）",
+        "config_read_error": "无法读取配置文件 {path}：{error}",
+        "config_invalid": "配置文件格式无效：{path}",
+    },
+}
+
+
+def normalize_language(value) -> str:
+    """Map common language tags to a supported UI language."""
+    if not isinstance(value, str):
+        return DEFAULT_LANGUAGE
+    token = value.strip().lower().replace("_", "-")
+    if token in ("zh", "zh-cn", "zh-hans", "zh-sg", "cn", "chinese"):
+        return "zh-CN"
+    if token in ("en", "en-us", "en-gb", "english"):
+        return "en"
+    return DEFAULT_LANGUAGE
+
+
+def translate(language: str, key: str, **values) -> str:
+    catalog = TRANSLATIONS.get(language, TRANSLATIONS[DEFAULT_LANGUAGE])
+    text = catalog.get(key)
+    if text is None:
+        text = TRANSLATIONS[DEFAULT_LANGUAGE].get(key, key)
+    try:
+        return text.format(**values)
+    except (KeyError, IndexError):
+        return text
+
+
 @dataclass
 class AppConfig:
+    language: str = DEFAULT_LANGUAGE
     style: StyleConfig = field(default_factory=StyleConfig)
     keys: KeyBindings = field(default_factory=KeyBindings)
     error: Optional[str] = None
@@ -363,11 +546,19 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
     except FileNotFoundError:
         return config
     except (OSError, TOMLDecodeError, ValueError, UnicodeError) as exc:
-        config.error = "无法读取配置文件 {0}：{1}".format(path, exc)
+        config.error = translate(
+            config.language, "config_read_error", path=path, error=exc
+        )
         return config
     if not isinstance(data, dict):
-        config.error = "配置文件格式无效：{0}".format(path)
+        config.error = translate(
+            config.language, "config_invalid", path=path
+        )
         return config
+
+    config.language = normalize_language(
+        data.get("language", config.language)
+    )
 
     style = data.get("style")
     if isinstance(style, dict):
@@ -732,7 +923,7 @@ def parse_markdown(text: str) -> Node:
     lines = text.split("\n")
     tokens = MarkdownIt().parse(text)
 
-    root = Node(kind="root", title="帮助")
+    root = Node(kind="root", title="Help")
     current_category: Optional[Node] = None
     current_section: Optional[Node] = None
     current_group: Optional[Node] = None
@@ -834,7 +1025,7 @@ def parse_markdown_documents(
     identical headings in different files never merge.  ``source_paths`` keeps
     each wrapper bound to the file it came from for editing and reloads.
     """
-    root = Node(kind="root", title="帮助")
+    root = Node(kind="root", title="Help")
     for index, (fallback_title, text) in enumerate(documents):
         lines = text.split("\n")
         # Skip leading blank lines so the node's source start still lines up
@@ -1538,7 +1729,9 @@ def tail_truncate_cells(text: str, max_cells: int) -> str:
     return "…" + "".join(reversed(chars))
 
 
-def inline_spans(inline, base_style: str = "text") -> List[Span]:
+def inline_spans(
+    inline, base_style: str = "text", language: str = DEFAULT_LANGUAGE
+) -> List[Span]:
     """Convert a markdown-it inline token into styled spans."""
     spans: List[Span] = []
     bold = 0
@@ -1579,8 +1772,15 @@ def inline_spans(inline, base_style: str = "text") -> List[Span]:
         elif child.type in ("softbreak", "hardbreak"):
             spans.append(Span(" ", base_style))
         elif child.type == "image":
-            alt = child.content or "无描述"
-            spans.append(Span("[图片] " + alt, "muted"))
+            alt = child.content or translate(
+                language, "image_no_description"
+            )
+            spans.append(
+                Span(
+                    translate(language, "image_placeholder", alt=alt),
+                    "muted",
+                )
+            )
         elif child.type == "html_inline":
             # Markers are stripped from the source before rendering, but skip
             # any stray raw HTML so it never looks like content.
@@ -1735,7 +1935,11 @@ def _strip_span_prefix(spans: List[Span], count: int) -> List[Span]:
 
 
 def _render_table(
-    tokens, start: int, width: int, lines: List[ContentLine]
+    tokens,
+    start: int,
+    width: int,
+    lines: List[ContentLine],
+    language: str = DEFAULT_LANGUAGE,
 ) -> int:
     """Render a GitHub table as a compact text grid.  Return the next index."""
     rows: List[Tuple[List[str], bool]] = []
@@ -1784,7 +1988,10 @@ def _render_table(
         labels = (
             list(header_row)
             if has_header
-            else ["列{0}".format(column + 1) for column in range(columns)]
+            else [
+                translate(language, "column_label", column=column + 1)
+                for column in range(columns)
+            ]
         )
         data_rows = normalized[1:] if has_header else normalized
         _append_blank(lines)
@@ -1830,6 +2037,7 @@ def build_content_lines(
     width: int,
     bullet: str = "•",
     style: Optional[StyleConfig] = None,
+    language: str = DEFAULT_LANGUAGE,
 ) -> List[ContentLine]:
     """Render a node's Markdown slice into wrapped, styled lines."""
     if node is None:
@@ -1876,7 +2084,7 @@ def build_content_lines(
                 skipped_own_heading = True
             elif inline is not None:
                 _append_blank(lines)
-                line_spans = [Span(heading_marker + " ", "accent")] + inline_spans(inline, "heading")
+                line_spans = [Span(heading_marker + " ", "accent")] + inline_spans(inline, "heading", language)
                 for wrapped in wrap_spans(line_spans, width):
                     lines.append(ContentLine(wrapped, "heading"))
             index += 1
@@ -1888,12 +2096,12 @@ def build_content_lines(
                 if _is_bold_only(inline):
                     _append_blank(lines)
                     for wrapped in wrap_spans(
-                        inline_spans(inline, "group"), width
+                        inline_spans(inline, "group", language), width
                     ):
                         lines.append(ContentLine(wrapped, "group"))
                 else:
                     _append_blank(lines)
-                    line_spans = inline_spans(inline)
+                    line_spans = inline_spans(inline, "text", language)
                     if quote_depth:
                         line_spans = [
                             Span((quote_gutter + " ") * quote_depth, "muted")
@@ -1951,7 +2159,7 @@ def build_content_lines(
 
                 if command_id:
                     prefix = Span(indent + command_marker + " ", "command")
-                    item_spans = inline_spans(inline)
+                    item_spans = inline_spans(inline, "text", language)
                     # Only the last code span is the output command; other
                     # inline code in the description stays ordinary text.
                     for span in reversed(item_spans):
@@ -1960,10 +2168,12 @@ def build_content_lines(
                             break
                 elif task_marker is not None:
                     prefix = Span(indent + task_marker, "muted")
-                    item_spans = _strip_span_prefix(inline_spans(inline), 4)
+                    item_spans = _strip_span_prefix(
+                        inline_spans(inline, "text", language), 4
+                    )
                 else:
                     prefix = Span(indent + marker, "muted")
-                    item_spans = inline_spans(inline)
+                    item_spans = inline_spans(inline, "text", language)
 
                 line_spans = [prefix] + item_spans
                 min_break = text_cells(prefix.text) + 1
@@ -1977,7 +2187,7 @@ def build_content_lines(
             continue
 
         if token.type == "table_open":
-            index = _render_table(tokens, index, width, lines)
+            index = _render_table(tokens, index, width, lines, language)
             continue
 
         if token.type in ("fence", "code_block"):
@@ -2031,10 +2241,7 @@ from dataclasses import dataclass
 from typing import List, Optional, Set, Tuple
 
 
-HEADER_HINT = (
-    "Tab 焦点  e 编辑  Ctrl+S 搜索  Ctrl+R 重置大纲  "
-    "Ctrl+A 展开全部  Ctrl+E 折叠全部  Ctrl+T 鼠标  Esc 退出"
-)
+HEADER_HINT = "Tab Focus  e Edit  Ctrl+S Search  Ctrl+R Reset  Esc Quit"
 
 _KEYCODE_NAMES = {
     curses.KEY_UP: "up",
@@ -2268,6 +2475,7 @@ class Tui:
         self.md_hash = md_hash
         self.reload_documents = reload_documents
         self.config = config or default_config()
+        self.language = normalize_language(self.config.language)
         self.style = self.config.style
         self.keys = self.config.keys
 
@@ -2326,6 +2534,9 @@ class Tui:
         self.content_node_id = self.cursor_id
 
     # ---------------------------------------------------------------- lifecycle
+
+    def _t(self, key: str, **values) -> str:
+        return translate(self.language, key, **values)
 
     def _redirect_tty(self):
         """Point stdin/stdout at /dev/tty while curses is active.
@@ -2703,25 +2914,23 @@ class Tui:
             self._safe(top, left + 2, " " + label + " ", label_attr, width - 3)
 
     def _header_hint(self) -> str:
-        return (
-            "{0} 焦点  {1} 编辑  {2} 搜索  {3} 重置大纲  "
-            "{4} 展开全部  {5} 折叠全部  {6} 鼠标  {7} 退出"
-        ).format(
-            display_key_name(self.keys.key("toggle_pane")),
-            display_key_name(self.keys.key("edit")),
-            display_key_name(self.keys.key("search")),
-            display_key_name(self.keys.key("reset_outline")),
-            display_key_name(self.keys.key("expand_all")),
-            display_key_name(self.keys.key("collapse_all")),
-            display_key_name(self.keys.key("toggle_mouse")),
-            display_key_name(self.keys.key("quit")),
+        return self._t(
+            "header_hint",
+            toggle_pane=display_key_name(self.keys.key("toggle_pane")),
+            edit=display_key_name(self.keys.key("edit")),
+            search=display_key_name(self.keys.key("search")),
+            reset_outline=display_key_name(self.keys.key("reset_outline")),
+            expand_all=display_key_name(self.keys.key("expand_all")),
+            collapse_all=display_key_name(self.keys.key("collapse_all")),
+            toggle_mouse=display_key_name(self.keys.key("toggle_mouse")),
+            quit=display_key_name(self.keys.key("quit")),
         )
 
     def draw(self) -> None:
         self.stdscr.erase()
         height, width = self._screen_size()
         if height < 7 or width < 40:
-            self._safe(0, 0, "终端太小（至少 40×7）", curses.A_BOLD)
+            self._safe(0, 0, self._t("terminal_too_small"), curses.A_BOLD)
             self.stdscr.refresh()
             return
 
@@ -2736,11 +2945,17 @@ class Tui:
         self._safe(0, 0, self._header_hint(), curses.A_DIM, width - 1)
 
         visible = self._visible()
-        left_title = "大纲"
+        left_title = self._t("outline")
         if visible:
-            left_title = "大纲 {0}/{1}".format(self._left_index() + 1, len(visible))
+            left_title = self._t(
+                "outline_count",
+                index=self._left_index() + 1,
+                total=len(visible),
+            )
         node = self._content_node()
-        right_title = node.breadcrumb if node is not None else "内容"
+        right_title = (
+            node.breadcrumb if node is not None else self._t("content")
+        )
 
         self._draw_box(
             layout, layout.left_x, layout.left_w, left_title, self.pane == "left"
@@ -2800,7 +3015,7 @@ class Tui:
             self._safe(
                 layout.inner_top,
                 x + 1,
-                "（此分类没有正文内容）",
+                self._t("content_empty"),
                 curses.A_DIM,
                 width,
             )
@@ -2818,37 +3033,38 @@ class Tui:
         command_index = self._command_index() + 1 if command_total else 0
 
         if self.pane == "left":
-            text = "大纲 {0}/{1} · {2} 预览 · {3}/{4} 折叠/展开 · {5} 右侧".format(
-                left_index,
-                left_total,
-                display_key_name(self.keys.key("enter")),
-                display_key_name(self.keys.key("left")),
-                display_key_name(self.keys.key("right")),
-                display_key_name(self.keys.key("toggle_pane")),
+            text = self._t(
+                "footer_left",
+                index=left_index,
+                total=left_total,
+                enter=display_key_name(self.keys.key("enter")),
+                left=display_key_name(self.keys.key("left")),
+                right=display_key_name(self.keys.key("right")),
+                toggle_pane=display_key_name(self.keys.key("toggle_pane")),
             )
         elif command_total:
-            text = (
-                "命令 {0}/{1} · {2} 输出 · {3}/{4} 大纲 · {5}{6} 选择 · {7}/{8} 滚动"
-            ).format(
-                command_index,
-                command_total,
-                display_key_name(self.keys.key("enter")),
-                display_key_name(self.keys.key("left")),
-                display_key_name(self.keys.key("toggle_pane")),
-                display_key_name(self.keys.key("up")),
-                display_key_name(self.keys.key("down")),
-                display_key_name(self.keys.key("page_up")),
-                display_key_name(self.keys.key("page_down")),
+            text = self._t(
+                "footer_commands",
+                index=command_index,
+                total=command_total,
+                enter=display_key_name(self.keys.key("enter")),
+                left=display_key_name(self.keys.key("left")),
+                toggle_pane=display_key_name(self.keys.key("toggle_pane")),
+                up=display_key_name(self.keys.key("up")),
+                down=display_key_name(self.keys.key("down")),
+                page_up=display_key_name(self.keys.key("page_up")),
+                page_down=display_key_name(self.keys.key("page_down")),
             )
         else:
-            text = "该分类没有可输出命令 · {0}/{1} 大纲 · {2}/{3} 滚动阅读".format(
-                display_key_name(self.keys.key("left")),
-                display_key_name(self.keys.key("toggle_pane")),
-                display_key_name(self.keys.key("page_up")),
-                display_key_name(self.keys.key("page_down")),
+            text = self._t(
+                "footer_no_commands",
+                left=display_key_name(self.keys.key("left")),
+                toggle_pane=display_key_name(self.keys.key("toggle_pane")),
+                page_up=display_key_name(self.keys.key("page_up")),
+                page_down=display_key_name(self.keys.key("page_down")),
             )
         if not self.mouse_enabled:
-            text += " · 鼠标关"
+            text += self._t("mouse_off_suffix")
         self._safe(height - 1, 0, text, curses.A_DIM, width - 1)
 
     def _draw_search_view(self, height: int, width: int) -> None:
@@ -2866,20 +3082,28 @@ class Tui:
         self._safe(0, 0, self._header_hint(), curses.A_DIM, width - 1)
 
         visible = self._visible()
-        left_title = "大纲"
+        left_title = self._t("outline")
         if visible:
-            left_title = "大纲 {0}/{1}".format(
-                self._left_index() + 1, len(visible)
+            left_title = self._t(
+                "outline_count",
+                index=self._left_index() + 1,
+                total=len(visible),
             )
         node = self._content_node()
-        right_title = node.breadcrumb if node is not None else "内容"
+        right_title = (
+            node.breadcrumb if node is not None else self._t("content")
+        )
 
         total = len(self.search_results)
         index = self.search_result_index + 1 if total else 0
         if self.search_scope == "dir":
-            left_title = "搜索目录 {0}/{1}".format(index, total)
+            left_title = self._t(
+                "search_outline_title", index=index, total=total
+            )
         else:
-            right_title = "搜索当前页面 {0}/{1}".format(index, total)
+            right_title = self._t(
+                "search_page_title", index=index, total=total
+            )
 
         self._draw_box(
             layout, layout.left_x, layout.left_w, left_title, self.pane == "left"
@@ -2936,9 +3160,9 @@ class Tui:
 
         if not self.search_results:
             message = (
-                "输入关键词开始搜索"
+                self._t("search_empty")
                 if not self.search_query.strip()
-                else "没有匹配结果"
+                else self._t("search_no_match")
             )
             self._fill(layout.inner_top, x, width, 0)
             self._safe(layout.inner_top, x + 1, message, curses.A_DIM, width - 1)
@@ -3068,7 +3292,11 @@ class Tui:
         )
 
     def _draw_search_bar(self, height: int, width: int) -> None:
-        scope = "搜索目录" if self.search_scope == "dir" else "搜索当前页面"
+        scope = (
+            self._t("search_scope_outline")
+            if self.search_scope == "dir"
+            else self._t("search_scope_page")
+        )
         total = len(self.search_results)
         index = self.search_result_index + 1 if total else 0
         spans = [
@@ -3076,9 +3304,9 @@ class Tui:
             Span(self.search_query + "▏", "bold"),
         ]
         if not self.search_query.strip():
-            spans.append(Span("  输入关键词", "muted"))
+            spans.append(Span(self._t("search_placeholder"), "muted"))
         spans.append(Span("  [{0}/{1}]".format(index, total), "muted"))
-        spans.append(Span("  ↑↓ 选择  Enter 跳转  Esc 取消", "muted"))
+        spans.append(Span(self._t("search_hints"), "muted"))
         self._fill(height - 1, 0, width, 0)
         self._draw_spans(height - 1, 0, width - 1, spans, False)
 
@@ -3192,7 +3420,7 @@ class Tui:
         self.content_node_id = node_id
         self.content_width = width
         self.content_lines = build_content_lines(
-            node, width, style=self.style
+            node, width, style=self.style, language=self.language
         )
         self.command_ids = []
         for line in self.content_lines:
@@ -3435,7 +3663,7 @@ class Tui:
             if node.id in self.expanded:
                 return
             self.expanded.add(node.id)
-            self.notice = "已展开：{0}".format(node.title)
+            self.notice = self._t("expanded", title=node.title)
             self._save()
             return
 
@@ -3454,10 +3682,10 @@ class Tui:
             return
         if node.id in self.expanded:
             self.expanded.discard(node.id)
-            self.notice = "已折叠：{0}".format(node.title)
+            self.notice = self._t("collapsed", title=node.title)
         else:
             self.expanded.add(node.id)
-            self.notice = "已展开：{0}".format(node.title)
+            self.notice = self._t("expanded", title=node.title)
         self._ensure_left_visible()
         self._save()
 
@@ -3467,26 +3695,26 @@ class Tui:
             return
         if node.id in self.expanded:
             self.expanded.discard(node.id)
-            self.notice = "已折叠：{0}".format(node.title)
+            self.notice = self._t("collapsed", title=node.title)
             self._save()
             return
         parent = heading_parent(node)
         if parent is not None:
             self._select_heading(parent)
-            self.notice = "已返回：{0}".format(parent.title)
+            self.notice = self._t("returned", title=parent.title)
             self._save()
         else:
-            self.notice = "已在根目录"
+            self.notice = self._t("at_root")
 
     def _back_left(self) -> None:
         node = self._selected_node()
         parent = heading_parent(node)
         if parent is not None:
             self._select_heading(parent)
-            self.notice = "已返回：{0}".format(parent.title)
+            self.notice = self._t("returned", title=parent.title)
             self._save()
         else:
-            self.notice = "已在根目录"
+            self.notice = self._t("at_root")
 
     def _page_left(self, direction: int) -> None:
         rows = self._layout().inner_rows
@@ -3522,7 +3750,7 @@ class Tui:
             # Keep the current right-pane preview; only the outline changed.
             self._content_detached = True
         self._ensure_left_visible()
-        self.notice = "已展开所有大纲"
+        self.notice = self._t("expanded_all")
         self._save()
 
     def _collapse_all_outline(self) -> None:
@@ -3530,7 +3758,7 @@ class Tui:
         if self._keep_cursor_visible():
             self._content_detached = True
         self._ensure_left_visible()
-        self.notice = "已折叠所有大纲"
+        self.notice = self._t("collapsed_all")
         self._save()
 
     def _reset_outline(self) -> None:
@@ -3538,7 +3766,7 @@ class Tui:
         if self._keep_cursor_visible():
             self._content_detached = True
         self._ensure_left_visible()
-        self.notice = "已重置大纲视图"
+        self.notice = self._t("reset_outline")
         self._save()
 
     # ---------------------------------------------------------------- right actions
@@ -3548,7 +3776,7 @@ class Tui:
         if self.pane == "left":
             self.pane = "right"
             if not self.command_ids:
-                self.notice = "该分类没有可输出命令；可滚动阅读"
+                self.notice = self._t("no_commands_scroll")
         else:
             self.pane = "left"
             self.notice = ""
@@ -3557,7 +3785,7 @@ class Tui:
     def _move_command(self, delta: int) -> None:
         self._ensure_content()
         if not self.command_ids:
-            self.notice = "该分类没有可输出命令"
+            self.notice = self._t("no_commands")
             return
         index = self._command_index()
         if index < 0:
@@ -3577,7 +3805,7 @@ class Tui:
             else None
         )
         if node is None or not node.command:
-            self.notice = "当前没有可输出命令"
+            self.notice = self._t("no_commands_now")
             return None
         self._save()
         return node.command
@@ -3761,10 +3989,10 @@ class Tui:
         document = document_node(node)
         source_path = document.source_path if document is not None else None
         if not source_path:
-            self.notice = "当前内容没有关联的 Markdown 文件"
+            self.notice = self._t("no_document")
             return
         if self.reload_documents is None:
-            self.notice = "当前会话未配置文档重新加载"
+            self.notice = self._t("no_reload")
             return
 
         target_line = node.start + 1 if node is not None else None
@@ -3791,22 +4019,26 @@ class Tui:
             self._resume_ui()
 
         if error is not None:
-            self.notice = "无法启动编辑器 {0}：{1}".format(argv[0], error)
+            self.notice = self._t(
+                "editor_failed", editor=argv[0], error=error
+            )
             return
 
         try:
             new_root, new_hash = self.reload_documents()
         except Exception as exc:
-            self.notice = "编辑后重新加载失败：{0}".format(exc)
+            self.notice = self._t("reload_failed", error=exc)
             return
 
         self._restore_after_edit(snapshot, new_root, new_hash)
         if result is not None and result.returncode:
-            self.notice = "编辑器退出状态 {0}；已重新加载：{1}".format(
-                result.returncode, source_path
+            self.notice = self._t(
+                "editor_exit_reload",
+                status=result.returncode,
+                path=source_path,
             )
         else:
-            self.notice = "已重新加载：{0}".format(source_path)
+            self.notice = self._t("reloaded", path=source_path)
         self._save()
 
     # ---------------------------------------------------------------- search
@@ -3875,9 +4107,11 @@ class Tui:
             parts = [part for part in (heading, group) if part]
             location = " › ".join(parts)
             if location:
-                location = "第 {0} 行 · {1}".format(index + 1, location)
+                location = self._t(
+                    "line_location", line=index + 1, location=location
+                )
             else:
-                location = "第 {0} 行".format(index + 1)
+                location = self._t("line_only", line=index + 1)
             results.append(
                 SearchResult(
                     text=text,
@@ -3921,7 +4155,7 @@ class Tui:
             self.content_node_id = None
             self._ensure_content()
             self._ensure_left_visible()
-            self.notice = "已定位：{0}".format(node.breadcrumb)
+            self.notice = self._t("located", target=node.breadcrumb)
         else:
             self.pane = "right"
             if result.command_id and result.command_id in self.command_ids:
@@ -3932,8 +4166,8 @@ class Tui:
                     0, result.line_index - max(0, rows // 3)
                 )
                 self._clamp_scroll()
-            self.notice = "已定位：{0}".format(
-                result.location or result.text
+            self.notice = self._t(
+                "located", target=result.location or result.text
             )
 
         self.mode = "nav"
@@ -4037,13 +4271,13 @@ class Tui:
             changed = self.pane != "left"
             self.pane = "left"
             if changed:
-                self.notice = "焦点：左侧大纲"
+                self.notice = self._t("focus_left")
                 self._save()
         elif right_area:
             changed = self.pane != "right"
             self.pane = "right"
             if changed:
-                self.notice = "焦点：右侧内容"
+                self.notice = self._t("focus_right")
                 self._save()
 
     def _process_mouse(
@@ -4130,7 +4364,7 @@ class Tui:
                         elif is_double:
                             self._toggle_outline_node(node)
                 self.notice = (
-                    "焦点：左侧大纲"
+                    self._t("focus_left")
                     if changed and not selected
                     else ""
                 )
@@ -4153,7 +4387,7 @@ class Tui:
                                 self.notice = ""
                                 return self._insert_selected()
                 self.notice = (
-                    "焦点：右侧内容"
+                    self._t("focus_right")
                     if changed and not selected
                     else ""
                 )
@@ -4312,9 +4546,9 @@ class Tui:
         self.mouse_enabled = not self.mouse_enabled
         self._apply_mouse()
         if self.mouse_enabled:
-            self.notice = "鼠标已启用"
+            self.notice = self._t("mouse_enabled")
         else:
-            self.notice = "鼠标已关闭；现在可用终端原生鼠标选择复制"
+            self.notice = self._t("mouse_disabled")
         self._save()
 
     def _debug_log(self, kind: str, value) -> None:
@@ -4464,23 +4698,30 @@ def _load_documents_tree(
 
 def _reload_documents(
     paths: Sequence[Path],
+    language: str = DEFAULT_LANGUAGE,
 ) -> Tuple[Node, str]:
-    documents = _read_documents(paths)
+    documents = _read_documents(paths, language)
     if documents is None:
-        raise OSError("无法重新读取帮助文件")
+        raise OSError(translate(language, "reload_read_error"))
     md_hash = _documents_hash(documents)
     return _load_documents_tree(documents, md_hash), md_hash
 
 
 def _read_documents(
     paths: Sequence[Path],
+    language: str = DEFAULT_LANGUAGE,
 ) -> Optional[List[Tuple[Path, str]]]:
     documents: List[Tuple[Path, str]] = []
     for path in paths:
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeError) as exc:
-            print("无法读取帮助文件 {0}：{1}".format(path, exc), file=sys.stderr)
+            print(
+                translate(
+                    language, "read_error", path=path, error=exc
+                ),
+                file=sys.stderr,
+            )
             return None
         documents.append((path, text))
     return documents
@@ -4508,46 +4749,62 @@ def _resolve_md(args: argparse.Namespace) -> Path:
     return _resolve_md_paths(args)[0]
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def _build_parser(language: str = DEFAULT_LANGUAGE) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="helpme",
-        description="Linux 服务器交互式帮助工具（curses 双栏）",
+        description=translate(language, "cli_description"),
     )
     parser.add_argument(
         "--reset",
         action="store_true",
-        help="删除当前 Shell 会话保存的浏览状态",
+        help=translate(language, "cli_reset_help"),
     )
     parser.add_argument(
         "--shell-pid",
         default=None,
-        help="当前交互式 Shell 的 PID（默认使用父进程 PID）",
+        help=translate(language, "cli_shell_pid_help"),
     )
     parser.add_argument(
         "--md",
         default=None,
-        help="帮助 Markdown 文件路径（覆盖 SERVER_HELP_FILES）",
+        help=translate(language, "cli_md_help"),
     )
     return parser
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    args = _build_parser().parse_args(argv)
+    config = load_config()
+    args = _build_parser(config.language).parse_args(argv)
     shell_pid = args.shell_pid if args.shell_pid else os.getppid()
     md_paths = _resolve_md_paths(args)
+
+    if config.error:
+        print(config.error, file=sys.stderr)
 
     if args.reset:
         removed = reset_state(shell_pid)
         if removed:
-            print("已重置浏览状态：{0}".format(state_path(shell_pid)))
+            print(
+                translate(
+                    config.language,
+                    "reset_state_done",
+                    path=state_path(shell_pid),
+                )
+            )
         else:
-            print("没有找到浏览状态：{0}".format(state_path(shell_pid)))
+            print(
+                translate(
+                    config.language,
+                    "reset_state_missing",
+                    path=state_path(shell_pid),
+                )
+            )
         return 0
 
     # Drop state files left behind by shells that have since exited.
     prune_states(shell_pid)
 
-    documents = _read_documents(md_paths)
+    documents = _read_documents(md_paths, config.language)
     if documents is None:
         return 1
 
@@ -4555,22 +4812,30 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         root = _load_documents_tree(documents, md_hash)
     except Exception as exc:  # Markdown parser or cache failure is fatal.
-        print("解析帮助文件失败：{0}".format(exc), file=sys.stderr)
+        print(
+            translate(config.language, "parse_error", error=exc),
+            file=sys.stderr,
+        )
         return 1
     if not root.children:
-        print("帮助文件没有可导航的标题：{0}".format(", ".join(map(str, md_paths))), file=sys.stderr)
+        print(
+            translate(
+                config.language,
+                "no_headings",
+                paths=", ".join(map(str, md_paths)),
+            ),
+            file=sys.stderr,
+        )
         return 1
-
-    config = load_config()
-    if config.error:
-        print(config.error, file=sys.stderr)
 
     try:
         command = run(
             root=root,
             state_path=state_path(shell_pid),
             md_hash=md_hash,
-            reload_documents=lambda: _reload_documents(md_paths),
+            reload_documents=lambda: _reload_documents(
+                md_paths, config.language
+            ),
             config=config,
         )
     except KeyboardInterrupt:

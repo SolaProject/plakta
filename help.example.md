@@ -1,78 +1,78 @@
-# 服务器帮助
+# Server Help
 
-> `helpme` 打开双栏浏览（左侧大纲、右侧内容）；在命令上按 Enter 会输出命令，在 Shell 中按 Ctrl+G 可将其填入输入行，不会自动执行。
+> `helpme` opens a two-pane browser (outline on the left, content on the right). Press Enter on a command to print it; in a shell, press Ctrl+G to insert it into the input line without executing it.
 
-## 服务器维护
+## Server Maintenance
 
 ### Docker
 
-**运行维护**
+**Runtime**
 
-- 查看运行状态（实时）：`docker stats` <!-- cmd -->
-- 查看单次资源占用快照：`docker stats --no-stream` <!-- cmd -->
-- 查看运行中容器：`docker ps` <!-- cmd -->
-- 查看所有容器：`docker ps -a` <!-- cmd -->
-- 进入运行中容器（镜像含 bash）：`docker exec -it <container> /bin/bash` <!-- cmd -->
-- 进入运行中容器（镜像不含 bash）：`docker exec -it <container> /bin/sh` <!-- cmd -->
-- 实时查看最近 100 行容器日志：`docker logs -f --tail 100 <container>` <!-- cmd -->
+- Show live resource usage: `docker stats` <!-- cmd -->
+- Show a one-time resource snapshot: `docker stats --no-stream` <!-- cmd -->
+- List running containers: `docker ps` <!-- cmd -->
+- List all containers: `docker ps -a` <!-- cmd -->
+- Enter a running container (image includes bash): `docker exec -it <container> /bin/bash` <!-- cmd -->
+- Enter a running container (image has no bash): `docker exec -it <container> /bin/sh` <!-- cmd -->
+- Follow the last 100 log lines: `docker logs -f --tail 100 <container>` <!-- cmd -->
 
-**系统清理**
+**Cleanup**
 
-- 删除镜像：`docker rmi <image>` <!-- cmd -->
-- 删除容器：`docker rm <container>` <!-- cmd -->
-- 清理无用容器、网络、镜像：`docker system prune` <!-- cmd -->
-- **风险提示**：`docker system prune` 会删除未使用的容器、网络和悬空镜像；执行前确认影响，不要在未理解后果时运行。
+- Remove an image: `docker rmi <image>` <!-- cmd -->
+- Remove a container: `docker rm <container>` <!-- cmd -->
+- Remove unused containers, networks, and images: `docker system prune` <!-- cmd -->
+- **Warning**: `docker system prune` deletes unused containers, networks, and dangling images. Check the impact before running it, and do not run it without understanding the consequences.
 
-### Nginx（Linux）
+### Nginx (Linux)
 
-**服务管理**
+**Service Management**
 
-- 启动服务：`sudo systemctl start nginx` <!-- cmd -->
-- 重启服务：`sudo systemctl restart nginx` <!-- cmd -->
+- Start the service: `sudo systemctl start nginx` <!-- cmd -->
+- Restart the service: `sudo systemctl restart nginx` <!-- cmd -->
 
-**常用路径**
+**Common Paths**
 
-- 日志目录：`/var/log/nginx`
-- 配置目录：`/etc/nginx`
+- Log directory: `/var/log/nginx`
+- Config directory: `/etc/nginx`
 
-### Nginx（MacOS）
+### Nginx (macOS)
 
-**服务管理**
+**Service Management**
 
-- 启动服务：`brew services start nginx` <!-- cmd -->
-- 重启服务：`brew services restart nginx` <!-- cmd -->
+- Start the service: `brew services start nginx` <!-- cmd -->
+- Restart the service: `brew services restart nginx` <!-- cmd -->
 
-**常用路径**
+**Common Paths**
 
-- 日志目录：`/opt/homebrew/var/log/nginx`
-- 配置目录：`/opt/homebrew/etc/nginx`
+- Log directory: `/opt/homebrew/var/log/nginx`
+- Config directory: `/opt/homebrew/etc/nginx`
 
-## 终端操作
+## Terminal
 
-- 搜索历史命令：Ctrl+r，继续检索上一个命令 Ctrl+r
-- 前往行首：Ctrl+a
-- 前往行尾：Ctrl+e
-- 使用上一行命令末尾参数：Esc + .
+- Search command history: Ctrl+r; press Ctrl+r again for the previous match
+- Move to the beginning of the line: Ctrl+a
+- Move to the end of the line: Ctrl+e
+- Reuse the last argument of the previous command: Esc + .
 
-## 虚拟终端
+## Terminal Multiplexers
 
 ### tmux
 
-**日常工作流**
+**Daily Workflow**
 
-- 新建具名会话：`tmux new -s <name>` <!-- cmd -->
-- 分离会话（任务继续在后台运行）：Ctrl+b 后 d
-- 恢复会话：`tmux attach -t <name>` <!-- cmd -->
-- 会话外关闭会话：`tmux kill-session -t <name>` <!-- cmd -->
+- Create a named session: `tmux new -s <name>` <!-- cmd -->
+- Detach (the task keeps running in the background): Ctrl+b then d
+- Reattach: `tmux attach -t <name>` <!-- cmd -->
+- Kill a session from outside: `tmux kill-session -t <name>` <!-- cmd -->
 
-**其他快捷键**
+**Other Shortcuts**
 
-- 显示现有会话：`tmux ls` <!-- cmd -->
-- 切换会话：Ctrl+b 后 s
-- 重命名会话：Ctrl+b 后 $
-- 进入复制/滚屏模式：Ctrl+b 后 [，进入滚屏模式后 / 查找、q 或 Esc 退出
+- List sessions: `tmux ls` <!-- cmd -->
+- Switch sessions: Ctrl+b then s
+- Rename a session: Ctrl+b then $
+- Enter copy/scroll mode: Ctrl+b then [; use / to search, q or Esc to exit
 
-**配置文件**
+**Configuration File**
 
 ```conf
 # ~/.tmux.conf
@@ -82,90 +82,90 @@ set -g history-limit 10000
 
 ### screen
 
-**日常工作流**
+**Daily Workflow**
 
-- 新建具名会话：`screen -S <name>` <!-- cmd -->
-- 分离会话（任务继续在后台运行）：Ctrl+a 后 d
-- 恢复会话：`screen -r <name/id>` <!-- cmd -->
-- 会话外关闭会话：`screen -S <name> -X quit` <!-- cmd -->
-- 会话内关闭会话：`exit` 或 Ctrl+d <!-- cmd -->
+- Create a named session: `screen -S <name>` <!-- cmd -->
+- Detach (the task keeps running in the background): Ctrl+a then d
+- Reattach: `screen -r <name/id>` <!-- cmd -->
+- Kill a session from outside: `screen -S <name> -X quit` <!-- cmd -->
+- Kill a session from inside: `exit` or Ctrl+d <!-- cmd -->
 
-**其他快捷键**
+**Other Shortcuts**
 
-- 显示现有会话：`screen -ls` <!-- cmd -->
-- 重命名会话：Ctrl+a 后 `:sessionname <name>`
-- 进入复制/滚屏模式：Ctrl+a 后 [
+- List sessions: `screen -ls` <!-- cmd -->
+- Rename a session: Ctrl+a then `:sessionname <name>`
+- Enter copy/scroll mode: Ctrl+a then [
 
 ## Git
 
-- 取消单个文件追踪（保留本地文件）：`git rm --cached 文件名` <!-- cmd -->
-- 取消整个文件夹追踪（保留本地文件）：`git rm -r --cached 文件夹名` <!-- cmd -->
+- Stop tracking a single file (keep the local file): `git rm --cached <file>` <!-- cmd -->
+- Stop tracking a folder (keep the local files): `git rm -r --cached <folder>` <!-- cmd -->
 
-## Markdown 渲染测试
+## Markdown Rendering Test
 
-> 这一整块用于检查右侧内容栏对 GitHub Markdown 元素的显示效果，可以随时删除。
+> This whole section checks how the right pane displays GitHub Markdown elements. Delete it whenever you like.
 
-### 基础语法
+### Basic Syntax
 
-**文字样式**
+**Text Styles**
 
-- 粗体：**这是粗体文字**
-- 斜体：*这是斜体文字*
-- 粗斜体：***这是粗斜体文字***
-- 删除线：~~这段文字已经被删除~~
-- 行内代码：`systemctl status nginx`
-- 链接：[GitHub](https://github.com)
-- 自动链接：<https://example.com>
-- 图片：![示例图片替代文字](https://example.com/image.png)
-- 转义字符：\*这不是斜体\*
+- Bold: **this is bold text**
+- Italic: *this is italic text*
+- Bold italic: ***this is bold italic text***
+- Strikethrough: ~~this text has been deleted~~
+- Inline code: `systemctl status nginx`
+- Link: [GitHub](https://github.com)
+- Autolink: <https://example.com>
+- Image: ![example image alt text](https://example.com/image.png)
+- Escaped character: \*this is not italic\*
 
-普通段落可以同时包含 **粗体**、*斜体*、~~删除线~~、`行内代码` 和 [链接](https://example.com)，用来观察同一行内多种样式的组合效果。
+A normal paragraph can combine **bold**, *italic*, ~~strikethrough~~, `inline code`, and a [link](https://example.com), so you can check multiple styles on one line.
 
-> 这是一段引用文字。
+> This is a block quote.
 >
-> 引用中也可以包含 **粗体**、`行内代码` 和 [链接](https://example.com)。
+> It can contain **bold**, `inline code`, and a [link](https://example.com).
 >
-> > 这是嵌套引用，用来检查引用层级是否仍然可读。
+> > This is a nested quote, used to check that quote levels stay readable.
 
 ---
 
-### 列表与任务
+### Lists and Tasks
 
-**无序列表**
+**Unordered List**
 
-- 第一项
-- 第二项
-  - 嵌套项 A
-  - 嵌套项 B
-    - 更深一层的条目
-- 第三项
+- First item
+- Second item
+  - Nested item A
+  - Nested item B
+    - An even deeper item
+- Third item
 
-**有序列表**
+**Ordered List**
 
-1. 第一步
-2. 第二步
-   1. 子步骤一
-   2. 子步骤二
-3. 第三步
+1. First step
+2. Second step
+   1. Sub-step one
+   2. Sub-step two
+3. Third step
 
-**任务列表**
+**Task List**
 
-- [x] 已经完成的任务
-- [ ] 尚未完成的任务
-- [ ] 带行内代码的任务：`docker ps`
+- [x] Completed task
+- [ ] Incomplete task
+- [ ] Task with inline code: `docker ps`
 
-### 表格
+### Tables
 
-| 命令 | 说明 | 示例 |
+| Command | Description | Example |
 |:---|:---:|---:|
-| `docker ps` | 查看容器 | `docker ps` |
-| `docker logs` | 查看日志 | `docker logs -f <c>` |
-| `git status` | Git 状态 | `git status` |
+| `docker ps` | List containers | `docker ps` |
+| `docker logs` | View logs | `docker logs -f <c>` |
+| `git status` | Git status | `git status` |
 
-### 代码块
+### Code Blocks
 
 ```bash
-# 多行命令示例
+# Multi-line command example
 docker ps --format 'table {{.Names}}\t{{.Status}}'
 docker logs -f --tail 100 <container>
 ```
@@ -175,9 +175,9 @@ for i in range(3):
     print(i)
 ```
 
-### 长文本与折行
+### Long Text and Wrapping
 
-这是一段比较长的普通文本，用来测试右侧内容栏在终端宽度较窄时的自动折行效果。程序会按照终端单元格宽度换行，并尽量保持中文、英文和行内代码 `docker exec -it <container> /bin/sh` 的可读性。
+This is a fairly long paragraph used to check how the right pane wraps text on narrow terminals. The program wraps by terminal cell width while keeping English text and inline code such as `docker exec -it <container> /bin/sh` readable.
 
-- 长条目：这是一条很长的帮助说明，用来验证右侧内容栏在换行后仍然保持正确的缩进和可读性，同时不会影响命令选择状态。
-- 命令条目：`docker run --rm -it --name demo alpine /bin/sh` <!-- cmd -->
+- Long entry: This is a long help description used to verify that the right pane keeps the correct indentation and stays readable after wrapping without affecting command selection.
+- Command entry: `docker run --rm -it --name demo alpine /bin/sh` <!-- cmd -->

@@ -52,6 +52,21 @@ class ConfigLoadingTests(unittest.TestCase):
         self.assertEqual(config.style.search_marker, "▸")
         self.assertEqual(config.style.focus_marker, "●")
         self.assertEqual(config.keys.key("edit"), "e")
+        self.assertEqual(config.language, "en")
+
+    def test_language_is_loaded_and_normalized(self):
+        path = self.root / "config.toml"
+        path.write_text('language = "zh-CN"\n', encoding="utf-8")
+        self.assertEqual(load_config(path).language, "zh-CN")
+
+        path.write_text('language = "zh-Hans"\n', encoding="utf-8")
+        self.assertEqual(load_config(path).language, "zh-CN")
+
+        path.write_text('language = "en-US"\n', encoding="utf-8")
+        self.assertEqual(load_config(path).language, "en")
+
+        path.write_text('language = "klingon"\n', encoding="utf-8")
+        self.assertEqual(load_config(path).language, "en")
 
     def test_style_and_keys_are_loaded(self):
         path = self.root / "config.toml"
@@ -150,6 +165,7 @@ class ConfigLoadingTests(unittest.TestCase):
         self.assertIsNone(config.error)
         self.assertEqual(config.style.accent_color, "#d79921")
         self.assertEqual(config.keys.key("edit"), "e")
+        self.assertEqual(config.language, "en")
 
     def test_key_names_are_normalized(self):
         self.assertEqual(normalize_key_name("Escape"), "esc")
@@ -260,6 +276,17 @@ class ConfigRenderingTests(unittest.TestCase):
         with patch.object(tui, "_start_search") as search:
             tui.handle("\x06")  # Ctrl+F
             search.assert_called_once_with()
+
+    def test_language_controls_ui_notices(self):
+        root = parse_markdown("## A\n\n- note: `x`\n")
+        english = Tui(root, self.state_path, "hash")
+        chinese = Tui(
+            root, self.state_path, "hash", config=AppConfig(language="zh-CN")
+        )
+        english._move_command(1)
+        chinese._move_command(1)
+        self.assertIn("no output", english.notice)
+        self.assertIn("没有", chinese.notice)
 
     def test_custom_selection_marker_is_drawn(self):
         config = AppConfig(style=StyleConfig(selection_marker=">"))

@@ -7,6 +7,11 @@
 #
 # Every field is optional. Missing or invalid fields keep the defaults below.
 
+# User interface language. Defaults to English.
+# Supported values: "en" (English), "zh-CN" (Simplified Chinese).
+# Aliases such as "en-US", "zh", or "zh-Hans" are also accepted.
+language = "en"
+
 # Shared styles for both panes.
 [style]
 # Accent color for headings, commands, borders, and highlighted matches.

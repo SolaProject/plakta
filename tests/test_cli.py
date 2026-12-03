@@ -74,7 +74,7 @@ class MainOutputTests(unittest.TestCase):
             code = cli.main(["--reset", "--shell-pid", "123"])
         self.assertEqual(code, 0)
         self.assertFalse(path.exists())
-        self.assertIn("已重置", out.getvalue())
+        self.assertIn("Reset", out.getvalue())
 
 
 class DocumentSourceTests(unittest.TestCase):
@@ -107,7 +107,7 @@ class DocumentSourceTests(unittest.TestCase):
     def test_default_loads_example_document(self):
         code, roots = self._run_main()
         self.assertEqual(code, 0)
-        self.assertEqual([child.title for child in roots[0].children], ["服务器帮助"])
+        self.assertEqual([child.title for child in roots[0].children], ["Server Help"])
         commands = [node.command for node in roots[0].walk() if node.command]
         self.assertIn("docker ps", commands)
 
@@ -115,7 +115,7 @@ class DocumentSourceTests(unittest.TestCase):
         os.environ["SERVER_HELP_FILES"] = ""
         code, roots = self._run_main()
         self.assertEqual(code, 0)
-        self.assertEqual([child.title for child in roots[0].children], ["服务器帮助"])
+        self.assertEqual([child.title for child in roots[0].children], ["Server Help"])
 
     def test_single_file_uses_first_h1_as_top_level(self):
         path = self._write(
@@ -243,7 +243,7 @@ class DocumentSourceTests(unittest.TestCase):
                 code = cli.main(["--shell-pid", "123"])
         self.assertEqual(code, 1)
         self.assertEqual(roots, [])
-        self.assertIn("无法读取帮助文件", err.getvalue())
+        self.assertIn("Could not read help file", err.getvalue())
         self.assertIn(str(missing), err.getvalue())
 
 

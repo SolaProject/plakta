@@ -21,7 +21,10 @@ it into the shell input buffer.
 
 ```text
 help.py                 # single-file program + PEP 723 metadata
-help.example.md         # built-in example and default content source
+help.example.md         # built-in English example and default content source
+help.example-zh-CN.md   # Simplified Chinese example document
+README.md               # English README
+README-zh-CN.md         # Simplified Chinese README
 config.example.toml     # style + keybinding configuration example
 shell/help.bash         # helpme function + Ctrl+G Readline widget
 tests/                  # stdlib unittest suite
@@ -69,6 +72,13 @@ Styles and keybindings come from `~/.config/server-help/config.toml` or
 defaults (the previous hard-coded appearance and keys). `config.example.toml`
 in the repo documents every field. TOML is loaded with stdlib `tomllib` when
 available and a small fallback parser on older Python test runners.
+
+A top-level `language` field selects the UI language: `en` (default) or
+`zh-CN`. Aliases such as `zh`, `zh-Hans`, and `en-US` normalize to those two;
+unknown values fall back to English. It affects built-in UI labels, status
+messages, and CLI help only, never user Markdown content. Keep user-facing
+strings in `TRANSLATIONS` and access them through `translate()` / `Tui._t()`;
+do not hard-code Chinese or English UI text in the TUI or CLI.
 
 - Shared `[style]`: `accent_color`, `default_fg`, `default_bg`,
   `selected_fg`, `selected_bg`, `selection_marker`, `search_marker`,
@@ -364,10 +374,10 @@ logic, and selected-command stdout purity.
 
 ## Initial content policy
 
-`help.example.md` covers Docker, Nginx (Linux + macOS), terminal, tmux, screen,
-and Git. Preserve the corrections: `tmux kill-session` (not `kill-name`), a
+`help.example.md` is the English default and covers Docker, Nginx (Linux + macOS), terminal, tmux, screen, and Git. `help.example-zh-CN.md` is its Simplified Chinese mirror. Preserve the corrections in both: `tmux kill-session` (not `kill-name`), a
 `/bin/sh` fallback for bash-less containers, and an explicit destructive warning
-for `docker system prune`.
+for `docker system prune`. README language links must point to the matching
+English and Chinese files.
 
 ## Manual verification
 
@@ -383,6 +393,8 @@ for `docker system prune`.
   gutters), outline icons, search/focus markers, `style.outline.ratio`, and a
   key such as `edit`; verify the appearance/key work without restarting code
   changes. A missing config must reproduce the built-in look and keys exactly.
+  Set `language = "zh-CN"` and confirm the UI labels/status messages switch to
+  Chinese, then remove the field and confirm English is the default.
 - Up/Down in the left pane changes the right pane without pressing Enter.
   Right expands a collapsed heading, is a no-op on an expanded heading, and
   focuses the right pane on a leaf heading. Left collapses/returns to the
