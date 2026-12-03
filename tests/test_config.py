@@ -277,6 +277,44 @@ class ConfigRenderingTests(unittest.TestCase):
             tui.handle("\x06")  # Ctrl+F
             search.assert_called_once_with()
 
+    def test_shortcut_hints_bold_keys_and_dim_notes(self):
+        tui = Tui(parse_markdown("## A\n"), self.state_path, "hash")
+        header = tui._header_hint_spans()
+        bold = [span.text for span in header if span.style == "bold"]
+        muted = [span.text for span in header if span.style == "muted"]
+        self.assertIn("Tab", bold)
+        self.assertIn("Ctrl+S", bold)
+        self.assertTrue(any("Focus" in text for text in muted))
+
+        footer = tui._hint_spans(
+            "footer_commands",
+            {"enter", "left", "toggle_pane", "up", "down", "page_up", "page_down"},
+            index=1,
+            total=2,
+            enter="Enter",
+            left="←",
+            toggle_pane="Tab",
+            up="↑",
+            down="↓",
+            page_up="PgUp",
+            page_down="PgDn",
+        )
+        bold = [span.text for span in footer if span.style == "bold"]
+        muted = [span.text for span in footer if span.style == "muted"]
+        self.assertIn("Enter", bold)
+        self.assertIn("PgUp", bold)
+        self.assertIn("1", muted)
+
+        search = tui._hint_spans(
+            "search_hints",
+            {"select", "jump", "cancel"},
+            select="↑↓",
+            jump="Enter",
+            cancel="Esc",
+        )
+        bold = [span.text for span in search if span.style == "bold"]
+        self.assertEqual(bold, ["↑↓", "Enter", "Esc"])
+
     def test_language_controls_ui_notices(self):
         root = parse_markdown("## A\n\n- note: `x`\n")
         english = Tui(root, self.state_path, "hash")

@@ -104,8 +104,10 @@ do not hard-code Chinese or English UI text in the TUI or CLI.
   compare against `key_token()` for both string control keys and curses integer
   constants. Invalid fields keep their defaults; malformed TOML reports to
   stderr and falls back to defaults without breaking the TUI.
-- Header/footer hints should use the configured key names via
-  `display_key_name()`, not hard-coded defaults.
+- Header/footer/search hints should use the configured key names via
+  `display_key_name()`, not hard-coded defaults. Render shortcut names in
+  bold and descriptive labels in the dim style so the two are visually
+  distinct (`Tui._hint_spans()`).
 
 ## Markdown conventions and command marking
 

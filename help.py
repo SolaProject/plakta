@@ -299,7 +299,9 @@ TRANSLATIONS = {
         "search_empty": "Type a keyword to search",
         "search_no_match": "No matching results",
         "search_placeholder": "  Type a keyword",
-        "search_hints": "  ↑↓ Select  Enter Jump  Esc Cancel",
+        "search_hints": (
+            "  {select} Select  {jump} Jump  {cancel} Cancel"
+        ),
         "expanded": "Expanded: {title}",
         "collapsed": "Collapsed: {title}",
         "returned": "Returned to: {title}",
@@ -379,7 +381,7 @@ TRANSLATIONS = {
         "search_empty": "输入关键词开始搜索",
         "search_no_match": "没有匹配结果",
         "search_placeholder": "  输入关键词",
-        "search_hints": "  ↑↓ 选择  Enter 跳转  Esc 取消",
+        "search_hints": "  {select} 选择  {jump} 跳转  {cancel} 取消",
         "expanded": "已展开：{title}",
         "collapsed": "已折叠：{title}",
         "returned": "已返回：{title}",
@@ -434,11 +436,16 @@ def normalize_language(value) -> str:
     return DEFAULT_LANGUAGE
 
 
-def translate(language: str, key: str, **values) -> str:
+def translation_template(language: str, key: str) -> str:
     catalog = TRANSLATIONS.get(language, TRANSLATIONS[DEFAULT_LANGUAGE])
     text = catalog.get(key)
     if text is None:
         text = TRANSLATIONS[DEFAULT_LANGUAGE].get(key, key)
+    return text
+
+
+def translate(language: str, key: str, **values) -> str:
+    text = translation_template(language, key)
     try:
         return text.format(**values)
     except (KeyError, IndexError):
@@ -2538,6 +2545,28 @@ class Tui:
     def _t(self, key: str, **values) -> str:
         return translate(self.language, key, **values)
 
+    def _hint_spans(
+        self, key: str, bold_fields: Set[str], **values
+    ) -> List[Span]:
+        """Render a hint template with bold shortcut names and dim notes."""
+        template = translation_template(self.language, key)
+        spans: List[Span] = []
+        position = 0
+        for match in re.finditer(r"\{(\w+)\}", template):
+            literal = template[position : match.start()]
+            if literal:
+                spans.append(Span(literal, "muted"))
+            name = match.group(1)
+            text = str(values.get(name, match.group(0)))
+            spans.append(
+                Span(text, "bold" if name in bold_fields else "muted")
+            )
+            position = match.end()
+        tail = template[position:]
+        if tail:
+            spans.append(Span(tail, "muted"))
+        return spans
+
     def _redirect_tty(self):
         """Point stdin/stdout at /dev/tty while curses is active.
 
@@ -2913,9 +2942,19 @@ class Tui:
             label_attr = self.focus_border_attr if focused else self.border_attr
             self._safe(top, left + 2, " " + label + " ", label_attr, width - 3)
 
-    def _header_hint(self) -> str:
-        return self._t(
+    def _header_hint_spans(self) -> List[Span]:
+        return self._hint_spans(
             "header_hint",
+            {
+                "toggle_pane",
+                "edit",
+                "search",
+                "reset_outline",
+                "expand_all",
+                "collapse_all",
+                "toggle_mouse",
+                "quit",
+            },
             toggle_pane=display_key_name(self.keys.key("toggle_pane")),
             edit=display_key_name(self.keys.key("edit")),
             search=display_key_name(self.keys.key("search")),
@@ -2942,7 +2981,7 @@ class Tui:
         layout = self._layout()
         self._ensure_content(layout)
 
-        self._safe(0, 0, self._header_hint(), curses.A_DIM, width - 1)
+        self._draw_spans(0, 0, width - 1, self._header_hint_spans(), False)
 
         visible = self._visible()
         left_title = self._t("outline")
@@ -3033,8 +3072,9 @@ class Tui:
         command_index = self._command_index() + 1 if command_total else 0
 
         if self.pane == "left":
-            text = self._t(
+            spans = self._hint_spans(
                 "footer_left",
+                {"enter", "left", "right", "toggle_pane"},
                 index=left_index,
                 total=left_total,
                 enter=display_key_name(self.keys.key("enter")),
@@ -3043,8 +3083,17 @@ class Tui:
                 toggle_pane=display_key_name(self.keys.key("toggle_pane")),
             )
         elif command_total:
-            text = self._t(
+            spans = self._hint_spans(
                 "footer_commands",
+                {
+                    "enter",
+                    "left",
+                    "toggle_pane",
+                    "up",
+                    "down",
+                    "page_up",
+                    "page_down",
+                },
                 index=command_index,
                 total=command_total,
                 enter=display_key_name(self.keys.key("enter")),
@@ -3056,16 +3105,17 @@ class Tui:
                 page_down=display_key_name(self.keys.key("page_down")),
             )
         else:
-            text = self._t(
+            spans = self._hint_spans(
                 "footer_no_commands",
+                {"left", "toggle_pane", "page_up", "page_down"},
                 left=display_key_name(self.keys.key("left")),
                 toggle_pane=display_key_name(self.keys.key("toggle_pane")),
                 page_up=display_key_name(self.keys.key("page_up")),
                 page_down=display_key_name(self.keys.key("page_down")),
             )
         if not self.mouse_enabled:
-            text += self._t("mouse_off_suffix")
-        self._safe(height - 1, 0, text, curses.A_DIM, width - 1)
+            spans.append(Span(self._t("mouse_off_suffix"), "muted"))
+        self._draw_spans(height - 1, 0, width - 1, spans, False)
 
     def _draw_search_view(self, height: int, width: int) -> None:
         layout = self._layout()
@@ -3079,7 +3129,7 @@ class Tui:
             # A resize rebuilt the wrapped lines; remap page results to them.
             self._update_search_results()
 
-        self._safe(0, 0, self._header_hint(), curses.A_DIM, width - 1)
+        self._draw_spans(0, 0, width - 1, self._header_hint_spans(), False)
 
         visible = self._visible()
         left_title = self._t("outline")
@@ -3306,7 +3356,15 @@ class Tui:
         if not self.search_query.strip():
             spans.append(Span(self._t("search_placeholder"), "muted"))
         spans.append(Span("  [{0}/{1}]".format(index, total), "muted"))
-        spans.append(Span(self._t("search_hints"), "muted"))
+        spans.extend(
+            self._hint_spans(
+                "search_hints",
+                {"select", "jump", "cancel"},
+                select="↑↓",
+                jump=display_key_name(self.keys.key("enter")),
+                cancel="Esc",
+            )
+        )
         self._fill(height - 1, 0, width, 0)
         self._draw_spans(height - 1, 0, width - 1, spans, False)
 
