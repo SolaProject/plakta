@@ -1393,6 +1393,64 @@ def reset_state(shell_pid: Optional[object]) -> bool:
     except OSError:
         return False
 
+
+_STATE_FILE_RE = re.compile(r"^state-(?P<pid>[0-9]+)\.json$")
+
+
+def _pid_alive(pid: int) -> bool:
+    """Best-effort liveness probe for a saved session's owning shell PID."""
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OverflowError, ValueError):
+        # Exists but belongs to another user, or is not a valid PID range.
+        return True
+    except OSError:
+        # Any other failure must not cause us to delete a possibly live file.
+        return True
+    return True
+
+
+def prune_states(
+    current_pid: Optional[object] = None,
+    cache: Optional[Path] = None,
+) -> int:
+    """Delete per-session state files whose owning shell has exited.
+
+    Each interactive shell owns one ``state-<pid>.json`` and nothing else ever
+    removes it, so they accumulate silently over time.  Only files whose PID
+    is provably gone are removed, which keeps the position of long-lived shells
+    (tmux/SSH) that simply have not opened helpme recently.  The current
+    session's file, ``state-default.json`` and non-PID names are never touched.
+    Failures are ignored so a read-only cache directory stays harmless.
+    """
+    directory = cache if cache is not None else cache_dir()
+    protected = None
+    if current_pid is not None and str(current_pid).strip():
+        protected = state_filename(current_pid)
+    try:
+        entries = list(directory.glob("state-*.json"))
+    except OSError:
+        return 0
+    removed = 0
+    for path in entries:
+        if protected is not None and path.name == protected:
+            continue
+        match = _STATE_FILE_RE.match(path.name)
+        if match is None:
+            continue
+        if _pid_alive(int(match.group("pid"))):
+            continue
+        try:
+            path.unlink()
+        except OSError:
+            continue
+        removed += 1
+    return removed
+
 # ---------- Markdown cleanup ----------
 
 import re
@@ -4485,6 +4543,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         else:
             print("没有找到浏览状态：{0}".format(state_path(shell_pid)))
         return 0
+
+    # Drop state files left behind by shells that have since exited.
+    prune_states(shell_pid)
 
     documents = _read_documents(md_paths)
     if documents is None:

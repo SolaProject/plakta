@@ -162,5 +162,56 @@ class StateTests(unittest.TestCase):
             self.assertFalse(state.reset_state("123"))
 
 
+class PruneStateTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+
+    def _make(self, name, content="{}"):
+        path = self.dir / name
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def test_prune_removes_state_of_dead_shell_only(self):
+        dead = self._make("state-11111.json")
+        alive = self._make("state-22222.json")
+        default = self._make("state-default.json")
+        unrelated = self._make("tree-v5-abc.pickle")
+        with patch.object(state, "_pid_alive", side_effect=lambda pid: pid == 22222):
+            removed = state.prune_states("99999", cache=self.dir)
+        self.assertEqual(removed, 1)
+        self.assertFalse(dead.exists())
+        self.assertTrue(alive.exists())
+        self.assertTrue(default.exists())
+        self.assertTrue(unrelated.exists())
+
+    def test_prune_never_removes_current_session(self):
+        current = self._make("state-33333.json")
+        with patch.object(state, "_pid_alive", return_value=False):
+            removed = state.prune_states("33333", cache=self.dir)
+        self.assertEqual(removed, 0)
+        self.assertTrue(current.exists())
+
+    def test_prune_ignores_non_pid_state_names(self):
+        for name in ("state-default.json", "state-abc.json", "state-.json"):
+            self._make(name)
+        with patch.object(state, "_pid_alive", return_value=False):
+            removed = state.prune_states("1", cache=self.dir)
+        self.assertEqual(removed, 0)
+
+    def test_prune_missing_cache_directory_is_harmless(self):
+        self.assertEqual(
+            state.prune_states("1", cache=self.dir / "missing"), 0
+        )
+
+    def test_pid_alive_recognizes_current_process(self):
+        self.assertTrue(state._pid_alive(os.getpid()))
+
+    def test_pid_alive_rejects_non_positive(self):
+        self.assertFalse(state._pid_alive(0))
+        self.assertFalse(state._pid_alive(-1))
+
+
 if __name__ == "__main__":
     unittest.main()

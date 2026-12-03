@@ -52,6 +52,19 @@ class MainOutputTests(unittest.TestCase):
         self.assertEqual(out.getvalue(), "")
         self.assertEqual(err.getvalue(), "")
 
+    def test_main_prunes_state_of_exited_shells(self):
+        md = Path(__file__).resolve().parent.parent / "help.example.md"
+        cache = Path(self.tmp.name) / "server-help"
+        dead = cache / "state-11111.json"
+        dead.parent.mkdir(parents=True, exist_ok=True)
+        dead.write_text("{}", encoding="utf-8")
+        with patch("help._pid_alive", side_effect=lambda pid: pid != 11111):
+            with patch("help.run", return_value=None):
+                with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                    code = cli.main(["--md", str(md), "--shell-pid", "123"])
+        self.assertEqual(code, 0)
+        self.assertFalse(dead.exists())
+
     def test_reset_deletes_session_state(self):
         path = state.state_path("123")
         path.parent.mkdir(parents=True, exist_ok=True)

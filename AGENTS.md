@@ -315,6 +315,11 @@ its content and PageUp/PageDown scroll it. Enter shows a notice.
 - State writes are atomic and failures are ignored so a read-only home does not
   break the tool.
 - `--reset` deletes only the current session's state.
+- `prune_states()` runs on normal startup and removes only `state-<pid>.json`
+  files whose owning shell PID is provably gone (`os.kill(pid, 0)`); it never
+  deletes the current session's file, `state-default.json`, or non-PID names.
+  Long-lived tmux/SSH shells keep their state even when idle, and pruning
+  failures are silent.
 
 ## Bash widget trap
 
