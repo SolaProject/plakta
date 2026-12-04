@@ -22,7 +22,7 @@ Plakta is installed per user with `uv tool`. No `sudo`, system package manager, 
 From a local checkout:
 
 ```bash
-git clone https://github.com/USERNAME/plakta.git
+git clone https://github.com/SolaProject/plakta.git
 cd plakta
 ./install.sh
 ```
@@ -30,7 +30,7 @@ cd plakta
 Or run the installer directly:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/USERNAME/plakta/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/SolaProject/plakta/main/install.sh | sh
 ```
 
 The remote form fetches the repository with `git` into a temporary directory, installs it, and then removes the temporary checkout. It does not depend on any other file being present next to the downloaded script.
@@ -91,7 +91,7 @@ Do not add the same line to multiple startup files. The installer reports this s
 ### Try it without installing
 
 ```bash
-git clone https://github.com/USERNAME/plakta.git
+git clone https://github.com/SolaProject/plakta.git
 cd plakta
 uv run --script plakta.py
 # Or select a command, then insert it with the widget after sourcing:
@@ -112,7 +112,7 @@ git pull
 Or run the remote update wrapper:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/USERNAME/plakta/main/update.sh | sh
+curl -fsSL https://raw.githubusercontent.com/SolaProject/plakta/main/update.sh | sh
 ```
 
 `update.sh` reinstalls the current source with `uv tool install --force` and refreshes the managed shell integration without duplicating configuration blocks. Running `./install.sh` again has the same effect.

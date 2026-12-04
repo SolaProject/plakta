@@ -8,11 +8,11 @@
 # Local checkout:
 #   ./update.sh
 # Remote:
-#   curl -fsSL https://raw.githubusercontent.com/USERNAME/plakta/main/update.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/SolaProject/plakta/main/update.sh | sh
 
 set -eu
 
-DEFAULT_REPO_URL="https://github.com/USERNAME/plakta.git"
+DEFAULT_REPO_URL="https://github.com/SolaProject/plakta.git"
 REPO_URL="${PLAKTA_REPO_URL:-$DEFAULT_REPO_URL}"
 
 say() { printf '%s\n' "$*"; }
@@ -32,9 +32,6 @@ fi
 
 # Running from a downloaded script: fetch the latest repository, then use its
 # installer. The temporary checkout is removed on exit.
-case $REPO_URL in
-    *USERNAME*) die "PLAKTA_REPO_URL still contains the USERNAME placeholder; set it to the real repository URL." ;;
-esac
 command -v git >/dev/null 2>&1 || die "Remote update needs git. Install git and try again."
 TMP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/plakta-update.XXXXXX") ||
     die "Could not create a temporary directory."

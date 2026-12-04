@@ -4,16 +4,14 @@
 # Local checkout:
 #   ./install.sh
 # Remote:
-#   curl -fsSL https://raw.githubusercontent.com/USERNAME/plakta/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/SolaProject/plakta/main/install.sh | sh
 #
 # This installs only for the current user. It never uses sudo and never
 # modifies system-wide files.
 
 set -eu
 
-DEFAULT_REPO_URL="https://github.com/USERNAME/plakta.git"
-# Before publishing, replace USERNAME in DEFAULT_REPO_URL (or set
-# PLAKTA_REPO_URL when running the script) with the real repository owner.
+DEFAULT_REPO_URL="https://github.com/SolaProject/plakta.git"
 REPO_URL="${PLAKTA_REPO_URL:-$DEFAULT_REPO_URL}"
 
 say() { printf '%s\n' "$*"; }
@@ -54,9 +52,6 @@ else
 fi
 
 if [ -z "$SOURCE_DIR" ]; then
-    case $REPO_URL in
-        *USERNAME*) die "PLAKTA_REPO_URL still contains the USERNAME placeholder; set it to the real repository URL." ;;
-    esac
     command -v git >/dev/null 2>&1 || die "Remote installation needs git. Install git and try again."
     CLEANUP_DIR=$(mktemp -d "${TMPDIR:-/tmp}/plakta-install.XXXXXX") ||
         die "Could not create a temporary directory."

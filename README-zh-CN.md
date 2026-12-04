@@ -22,7 +22,7 @@ Plakta 通过 `uv tool` 安装到当前用户，不需要 `sudo`，不修改系�
 从本地仓库安装：
 
 ```bash
-git clone https://github.com/USERNAME/plakta.git
+git clone https://github.com/SolaProject/plakta.git
 cd plakta
 ./install.sh
 ```
@@ -30,7 +30,7 @@ cd plakta
 或者直接运行安装脚本：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/USERNAME/plakta/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/SolaProject/plakta/main/install.sh | sh
 ```
 
 远程方式会用 `git` 把仓库下载到临时目录，安装完成后删除临时目录，不依赖脚本旁边存在其他文件。
@@ -91,7 +91,7 @@ export PATH="$HOME/.local/bin:$PATH"
 ### 不安装，直接从仓库试用
 
 ```bash
-git clone https://github.com/USERNAME/plakta.git
+git clone https://github.com/SolaProject/plakta.git
 cd plakta
 uv run --script plakta.py
 # 或者 source 集成脚本后使用 Ctrl+G：
@@ -112,7 +112,7 @@ git pull
 也可以使用远程更新脚本：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/USERNAME/plakta/main/update.sh | sh
+curl -fsSL https://raw.githubusercontent.com/SolaProject/plakta/main/update.sh | sh
 ```
 
 `update.sh` 会使用 `uv tool install --force` 重新安装当前源码，并刷新 Shell 集成配置，不会重复追加配置块。重新执行 `./install.sh` 效果相同。
