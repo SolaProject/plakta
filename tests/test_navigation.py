@@ -1,6 +1,6 @@
 import unittest
 
-from help import (
+from plakta import (
     collapse,
     default_expanded,
     expand,
@@ -18,7 +18,7 @@ from help import (
     visible_nav_nodes,
     visible_nodes,
 )
-from help import parse_markdown, parse_markdown_documents
+from plakta import parse_markdown, parse_markdown_documents
 
 SAMPLE = """## 服务器维护
 

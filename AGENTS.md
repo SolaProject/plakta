@@ -1,11 +1,11 @@
 # AGENTS.md
 
-`helpme` is a lightweight, SSH-friendly interactive help browser for a Linux
-server. It is a **single-file** Python program (`help.py`) with PEP 723 inline
+`plakta` is a lightweight, SSH-friendly interactive help browser for a Linux
+server. It is a **single-file** Python program (`plakta.py`) with PEP 723 inline
 dependencies, run through `uv run --script`. It loads one or more Markdown
 files and renders them in an in-memory **two-pane curses TUI**: a heading tree
 on the left and a live Markdown rendering of the selected category on the right.
-The command is `helpme` (not Bash's built-in `help`). Pressing Enter on a command
+The command is `plakta` (not Bash's built-in `help`). Pressing Enter on a command
 prints it to stdout; the Ctrl+G Readline widget captures that stdout and inserts
 it into the shell input buffer.
 
@@ -20,17 +20,22 @@ it into the shell input buffer.
 ## Layout
 
 ```text
-help.py                 # single-file program + PEP 723 metadata
-help.example.md         # built-in English example and default content source
-help.example-zh-CN.md   # Simplified Chinese example document
-README.md               # English README
-README-zh-CN.md         # Simplified Chinese README
-config.example.toml     # style + keybinding configuration example
-shell/help.bash         # helpme function + Ctrl+G Readline widget
-tests/                  # stdlib unittest suite
+plakta.py                 # single-file program + PEP 723 metadata
+plakta.example.md         # built-in English example and default content source
+plakta.example-zh-CN.md   # Simplified Chinese example document
+README.md                 # English README
+README-zh-CN.md           # Simplified Chinese README
+config.example.toml       # style + keybinding configuration example
+pyproject.toml            # packaging and `plakta` CLI entry point
+install.sh                # POSIX per-user installer
+update.sh                 # reinstall/update wrapper around install.sh
+uninstall.sh              # POSIX per-user uninstaller
+shell/plakta.bash         # Bash Ctrl+G Readline widget
+shell/plakta.zsh          # Zsh Ctrl+G ZLE widget
+tests/                    # stdlib unittest suite
 ```
 
-`help.py` contains the parser, navigation, fuzzy search, state, content
+`plakta.py` contains the parser, navigation, fuzzy search, state, content
 renderer, curses TUI, cache, and CLI. Keep it a single file; do not reintroduce
 a Python package or per-key external helper.
 
@@ -40,21 +45,21 @@ a Python package or per-key external helper.
   explicit `e` editor flow; never re-read them on ordinary key presses.
 - Parsing stays in memory. The optional pickle cache is only a startup speedup.
 - Enter on a command writes **only** that command to stdout. All UI/diagnostics go to stderr; never execute the command.
-- A normal `helpme` process cannot modify the parent shell's Readline buffer. Command insertion only works through Ctrl+G, whose widget captures stdout.
+- A normal `plakta` process cannot modify the parent shell's Readline buffer. Command insertion only works through Ctrl+G, whose widget captures stdout.
 - Cancellation must leave the existing Readline buffer untouched.
 - Inline code is not automatically executable; only marked entries produce commands.
 - No fzf or per-key subprocess helper. Navigation is in-process and immediate.
 
 ## Document sources
 
-`SERVER_HELP_FILES` is a colon-separated list of Markdown paths. Relative paths
+`PLAKTA_FILES` is a colon-separated list of Markdown paths. Relative paths
 resolve from the current working directory. Resolution order is:
 
 1. `--md` (single file, retained for command-line overrides)
-2. `SERVER_HELP_FILES` when it contains at least one non-empty path
-3. bundled `help.example.md`
+2. `PLAKTA_FILES` when it contains at least one non-empty path
+3. bundled `plakta.example.md`
 
-When `SERVER_HELP_FILES` is set, only those files load; the example is not
+When `PLAKTA_FILES` is set, only those files load; the example is not
 added. Missing, unreadable, or unparseable files are fatal and report an
 explicit error instead of silently falling back.
 
@@ -67,8 +72,8 @@ remains the single-document parser used by tests and by the multi-file wrapper.
 
 ## Runtime configuration
 
-Styles and keybindings come from `~/.config/server-help/config.toml` or
-`$XDG_CONFIG_HOME/server-help/config.toml`. A missing file means the built-in
+Styles and keybindings come from `~/.config/plakta/config.toml` or
+`$XDG_CONFIG_HOME/plakta/config.toml`. A missing file means the built-in
 defaults (the previous hard-coded appearance and keys). `config.example.toml`
 in the repo documents every field. TOML is loaded with stdlib `tomllib` when
 available and a small fallback parser on older Python test runners.
@@ -107,7 +112,20 @@ do not hard-code Chinese or English UI text in the TUI or CLI.
 - Header/footer/search hints should use the configured key names via
   `display_key_name()`, not hard-coded defaults. Render shortcut names in
   bold and descriptive labels in the dim style so the two are visually
-  distinct (`Tui._hint_spans()`).
+  distinct (`Tui._hint_spans()`). Single-letter shortcuts are displayed
+  uppercase while their actual input token stays lowercase.
+- The top shortcut bar is responsive. `_header_hint_spans(width)` hides items
+  from `HEADER_HINT_PRIORITY` (lowest priority first), preserving the original
+  display order and double-space separators. Use `text_cells()` for width, not
+  `len()`. The optional `…` marker must never cause a higher-priority item to be
+  hidden. Collapsing is display-only; key handling is unchanged. Do not add
+  fixed width breakpoints or change the bottom status bar layout for this.
+- Footer position labels (`Outline 1/2`, `Command 1/2`) use the normal text
+  style, not the muted/dim style. Pass them through `normal_fields` in
+  `_hint_spans()`.
+- The bottom-right of the status row carries a dim `plakta` product signature.
+  Footer, notice, and search text must be clipped to `_footer_text_width()` so
+  they never overwrite it. Do not make the signature accent-colored or bold.
 
 ## Markdown conventions and command marking
 
@@ -120,15 +138,35 @@ do not hard-code Chinese or English UI text in the TUI or CLI.
 | `-` list item | help entry |
 | inline code | command/param/path/keybinding (ambiguous) |
 | fenced block | config, multi-line command, example |
+| `bash:cmd` fence | one insertable multi-line command block |
 
-A command entry must end with the HTML comment marker:
+An inline command entry uses the HTML comment marker:
 
 ```markdown
 - 查看运行中容器：`docker ps` <!-- cmd -->
 ```
 
-The command is the **last** `inline code` span in that item. The marker is
-invisible in rendered content and stripped before rendering/searching.
+The marker applies only to the **last non-empty inline code before it on the
+same line**. Earlier inline code stays ordinary text, code after the marker is
+never the command, and a marker with no preceding code is ignored with a
+format warning (`_marked_command_inline()`). Never fall back to the first inline
+code or mark every code span.
+
+A multi-line command uses a separate fenced block tagged `bash:cmd`:
+
+````markdown
+```bash:cmd
+docker exec -it nginx /bin/bash
+```
+````
+
+The whole block is one `entry` node with `command_block=True`; its `command`
+preserves internal newlines and indentation minus one trailing fence newline.
+No per-line selection. Ordinary fences are display-only and are never commands;
+`<!-- cmd -->` does not mark fences. Keep the marker in `build_content_lines()`
+when parsing for display (filtered by `inline_spans()` as raw HTML) so the
+renderer can map it to the same code span as the parser; only search text uses
+`clean_markdown()` to strip it.
 
 ## Navigation model
 
@@ -164,7 +202,7 @@ The UI is a persistent two-pane browser, not a focused drill-down:
   selection remains available. Esc exits.
 - `e` in either pane edits the Markdown file that owns the current outline
   selection (left focus) or preview content (right focus). It never edits
-  `help.example.md` by default or assumes the first configured file.
+  `plakta.example.md` by default or assumes the first configured file.
 - Ctrl+S enters a lightweight search state in the bottom status bar. The scope
   is fixed when search starts: left focus searches all headings, right focus
   searches the current page's full rendered content. Results replace the
@@ -224,7 +262,7 @@ The UI is a persistent two-pane browser, not a focused drill-down:
   and a double-click on a command behaves exactly like Enter (returns the
   command for stdout/widget insertion). Ctrl+T releases mouse capture for
   native copy. SGR, urxvt 1015 and raw X10 mouse sequences are all
-  parsed; `HELPME_DEBUG_INPUT=<path>` logs raw keys/mouse/escape sequences.
+  parsed; `PLAKTA_DEBUG_INPUT=<path>` logs raw keys/mouse/escape sequences.
 - Do not treat a lone `\x1b` from `get_wch()` as an immediate quit. Curses
   reports unrecognized SGR mouse, focus and bracketed-paste sequences as ESC.
   `_read_escape_sequence()` drains the tail; `_handle_escape()` parses SGR
@@ -280,17 +318,21 @@ which requires an extra dependency. Tables are compact text grids when they
 fit; in a narrow pane they fall back to a key/value layout so cells are not
 truncated.
 
-Map list-item tokens to entries by absolute source line
-(`node.start + token.map[0]`), not by order, so nested or skipped list items
-cannot shift command selection. Keep the `<!-- cmd -->` marker out of display
-and search text. The selected command's full wrapped block is highlighted.
+Map list-item and command-fence tokens to entries by absolute source line
+(`node.start + token.map[0]`), not by order, so nested or skipped items cannot
+shift command selection. Keep the `<!-- cmd -->` marker out of display text
+while still parsing it for span mapping; search text uses `clean_markdown()`.
+The selected command's full wrapped block is highlighted. Every rendered line of
+a `bash:cmd` fence carries the same `command_id`, so it occupies one selection
+position.
 
 Inline code is rendered without backticks or a custom background. Non-command
-inline code and fenced code blocks use `style.preview.inline_code_fg` (default
-`#AAAAAA`). The last inline code span of a marked command entry is styled
-`command_inline`: accent foreground plus the configured `command_bold` weight,
-so it remains visibly both code and command. The command prefix `$` uses the
-same `command_attr`/`selected_command_attr` as the command text, so
+inline code and ordinary fenced code blocks use `style.preview.inline_code_fg`
+(default `#AAAAAA`). The marked inline code span (the last code before the
+marker) is styled `command_inline`: accent foreground plus the configured
+`command_bold` weight, so it remains visibly both code and command. A
+`bash:cmd` block uses the command style for its whole body. The command prefix
+`$` uses the same `command_attr`/`selected_command_attr` as the command text, so
 `command_bold` controls both together. Every other inline code span stays
 `inline`. Do not add or recolor whitespace around inline code; the renderer must
 not invent padding or change `Node.command`, Markdown source, or existing
@@ -299,7 +341,7 @@ blocks, and keep the actual command accent plus configured bold. Preserve the
 code/command distinction when changing `inline_spans()` or command-item
 rendering.
 
-`help.example.md` ends with a `Markdown 渲染测试` category that exercises these
+`plakta.example.md` ends with a `Markdown 渲染测试` category that exercises these
 elements. It is test content and can be removed without affecting the tool.
 
 A category with no output commands is not an error: the right pane still shows
@@ -307,8 +349,8 @@ its content and PageUp/PageDown scroll it. Enter shows a notice.
 
 ## Cache and state
 
-- State: `~/.cache/server-help/state-<shell-pid>.json`.
-- Pass `$BASHPID` from the Bash widget; direct `helpme` falls back to `os.getppid()`.
+- State: `~/.cache/plakta/sessions/state-<shell-pid>.json`.
+- Pass `$BASHPID` from the Bash widget; direct `plakta` falls back to `os.getppid()`.
 - `STATE_VERSION` is 4 and persists `expanded`, `cursor`, `pane`, `command`,
   `scroll`, and `left_offset`. Older versions are ignored so upgrades start
   with document wrappers expanded.
@@ -318,7 +360,7 @@ its content and PageUp/PageDown scroll it. Enter shows a notice.
 - The saved cursor is always a heading. `command` is validated against the
   right pane's command list on load; a stale command falls back to the first
   visible command or None.
-- Tree cache: `~/.cache/server-help/tree-v5-<sha1>.pickle`, keyed by the
+- Tree cache: `~/.cache/plakta/parsed/tree-v6-<sha1>.pickle`, keyed by the
   ordered document paths and contents. It stores the whole `Node` tree with
   pickle (local user-owned cache only). Corrupt/stale caches fall back to
   `parse_markdown_documents`.
@@ -339,58 +381,86 @@ its content and PageUp/PageDown scroll it. Enter shows a notice.
 subshell, not the interactive shell. Capture it first:
 
 ```bash
-local pid=$BASHPID
-cmd=$(helpme --shell-pid "$pid")
-READLINE_LINE="$cmd"
-READLINE_POINT=${#READLINE_LINE}
+local pid=$BASHPID prefix suffix
+cmd=$(plakta --shell-pid "$pid")
+prefix=${READLINE_LINE:0:READLINE_POINT}
+suffix=${READLINE_LINE:READLINE_POINT}
+READLINE_LINE="$prefix$cmd$suffix"
+READLINE_POINT=$(( ${#prefix} + ${#cmd} ))
 ```
 
-Register with `bind -x`; only modify `READLINE_LINE` when `$cmd` is non-empty.
+Register with `bind -x`; only modify the buffer when `$cmd` is non-empty.
+Insertion is at the cursor and preserves text on both sides, including internal
+newlines from a `bash:cmd` block. Never append a newline or execute the command.
 Verified end-to-end on Bash 5. macOS system Bash 3.2 does not honor the
 assignment, but that is not the target environment. Directly running
-`helpme` prints the selected command when Enter is pressed.
+`plakta` prints the selected command when Enter is pressed.
 
-`SERVER_HELP_HOME` is optional: if unset, `shell/help.bash` derives the repo
-root from `BASH_SOURCE`, so `source /path/to/helpme/shell/help.bash` works
-without installing to `/opt`. `SERVER_HELP_UV` can override the uv executable.
-`bind` is registered only for interactive shells.
+The installed Bash integration (`$XDG_CONFIG_HOME/plakta/bash.sh`) calls the
+`plakta` executable directly. The Zsh integration uses `$$` as the shell PID,
+appends the command to `LBUFFER` at the cursor, and leaves `RBUFFER` intact.
+Shell integration scripts are generated only when the corresponding source file
+exists; `install.sh` must not add a source block for an unavailable integration.
+`bind`/`bindkey` registration happens only in interactive shells.
 
 ## Commands
 
 ```bash
-uv run --script help.py                  # browse; Enter on a command prints it
-uv run --script help.py --reset          # clear this session's state
-uv run --script help.py --md other.md    # alternate single content file
-SERVER_HELP_FILES=a.md:b.md uv run --script help.py
+uv run --script plakta.py                  # browse; Enter on a command prints it
+uv run --script plakta.py --reset          # clear this session's state
+uv run --script plakta.py --md other.md    # alternate single content file
+PLAKTA_FILES=a.md:b.md uv run --script plakta.py
 uv run --with markdown-it-py python -m unittest discover -s tests -v
 ```
 
-`SERVER_HELP_FILES` selects one or more content files; `--md` remains as a
-single-file override. The shebang
-`#!/usr/bin/env -S uv run --script` allows `./help.py` when it is executable
-and uv is in PATH. Tests are stdlib `unittest` and cover parser tree shape,
+`PLAKTA_FILES` selects one or more content files; `SERVER_HELP_FILES` remains
+accepted as an upgrade fallback. `--md` remains as a single-file override. The
+shebang `#!/usr/bin/env -S uv run --script` allows `./plakta.py` when it is
+executable and uv is in PATH. `pyproject.toml` provides the `plakta` entry point
+for `uv tool install`. Tests are stdlib `unittest` and cover parser tree shape,
 marker extraction, multi-file loading and title fallback, two-pane content
 rendering, command/scroll independence, scoped directory/page search,
 search-state restoration, state recovery, cache behavior, TUI actions, mouse
-logic, and selected-command stdout purity.
+logic, marker/command-block parsing, multi-line shell-buffer insertion, and
+selected-command stdout purity.
+
+## Install and uninstall scripts
+
+`install.sh` and `uninstall.sh` are POSIX `sh`, never use `sudo`, and only touch
+current-user paths. They honor `$XDG_CONFIG_HOME` and `$XDG_CACHE_HOME`, install
+the Shell integration into `$XDG_CONFIG_HOME/plakta/`, and update only the Shell
+startup file for the detected/selected shell. Marked blocks must be replaced,
+not duplicated, and startup files must be backed up before rewriting. The
+installer refuses to install without `uv`; it must not silently install `uv`.
+PATH checks must normalize entries before comparing: accept `~/.local/bin`,
+`$HOME/.local/bin`, `${HOME}/.local/bin`, and absolute forms, and ignore trailing
+slashes. Do not compare the raw `PATH` string.
+`update.sh` is a thin wrapper that reruns the same idempotent installer, cloning
+the repository first when it is executed remotely. `uninstall.sh` removes the
+tool and integration but keeps config/cache unless `--purge` (or an explicit
+interactive confirmation) is used. Its `.plakta-backup.*` files are snapshots
+only: it must edit the current startup file in place and never restore an old
+backup over later user edits. Markdown documents are never deleted. Remote
+installation clones the Git repository into a temporary directory rather than
+depending on other files beside the script.
 
 ## Initial content policy
 
-`help.example.md` is the English default and covers Docker, Nginx (Linux + macOS), terminal, tmux, screen, and Git. `help.example-zh-CN.md` is its Simplified Chinese mirror. Preserve the corrections in both: `tmux kill-session` (not `kill-name`), a
+`plakta.example.md` is the English default and covers Docker, Nginx (Linux + macOS), terminal, tmux, screen, and Git. `plakta.example-zh-CN.md` is its Simplified Chinese mirror. Preserve the corrections in both: `tmux kill-session` (not `kill-name`), a
 `/bin/sh` fallback for bash-less containers, and an explicit destructive warning
 for `docker system prune`. README language links must point to the matching
 English and Chinese files.
 
 ## Manual verification
 
-- `uv run --script help.py` opens with each document wrapper expanded to its
+- `uv run --script plakta.py` opens with each document wrapper expanded to its
   `##` categories (deeper sections collapsed) and the right pane showing the
-  selected heading's Markdown immediately. With no `SERVER_HELP_FILES`, the
+  selected heading's Markdown immediately. With no `PLAKTA_FILES`, the
   document wrapper is the example document's `#` title.
-- `SERVER_HELP_FILES=a.md:b.md uv run --script help.py` shows two independent
+- `PLAKTA_FILES=a.md:b.md uv run --script plakta.py` shows two independent
   top-level categories, in the same order as the environment variable. A file
   without `#` uses its stem; a missing file prints an error and exits nonzero.
-- Copy `config.example.toml` to `~/.config/server-help/config.toml`, change
+- Copy `config.example.toml` to `~/.config/plakta/config.toml`, change
   colors, preview markers (`style.preview.bullet`, `command`, `heading`,
   gutters), outline icons, search/focus markers, `style.outline.ratio`, and a
   key such as `edit`; verify the appearance/key work without restarting code

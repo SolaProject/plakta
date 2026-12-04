@@ -1,9 +1,9 @@
-# helpme runtime configuration
+# plakta runtime configuration
 #
 # Copy this file to:
-#   ~/.config/server-help/config.toml
+#   ~/.config/plakta/config.toml
 # or, when XDG_CONFIG_HOME is set:
-#   $XDG_CONFIG_HOME/server-help/config.toml
+#   $XDG_CONFIG_HOME/plakta/config.toml
 #
 # Every field is optional. Missing or invalid fields keep the defaults below.
 

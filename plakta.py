@@ -124,19 +124,21 @@ Command entries are marked with a trailing HTML comment:
 
     - 查看运行中容器：`docker ps` <!-- cmd -->
 
-The comment is invisible in rendered Markdown.  The command is the last inline
-code span in the marked list item, so descriptions may contain other inline
-code without becoming output commands.
+The comment is invisible in rendered Markdown.  It marks only the last inline
+code span before the marker on the same line; earlier inline code stays ordinary
+text.  Multi-line commands use a fenced block whose info string is `bash:cmd`.
 """
 
 
 import hashlib
 import re
+import warnings
 from dataclasses import dataclass, field
 from typing import Iterable, List, Optional
 
 
 CMD_MARKER_RE = re.compile(r"^<!--\s*cmd\s*-->$", re.IGNORECASE)
+COMMAND_FENCE_INFO = "bash:cmd"
 
 
 # ---------- Runtime configuration ----------
@@ -264,6 +266,7 @@ class KeyBindings:
 
 
 DEFAULT_LANGUAGE = "en"
+PRODUCT_SIGNATURE = "plakta"
 SUPPORTED_LANGUAGES = ("en", "zh-CN")
 
 TRANSLATIONS = {
@@ -279,11 +282,11 @@ TRANSLATIONS = {
         "outline_count": "Outline {index}/{total}",
         "content_empty": "(This section has no body content)",
         "footer_left": (
-            "Outline {index}/{total} · {enter} Preview · "
+            "{position} · {enter} Preview · "
             "{left}/{right} Collapse/Expand · {toggle_pane} Right pane"
         ),
         "footer_commands": (
-            "Command {index}/{total} · {enter} Output · "
+            "{position} · {enter} Output · "
             "{left}/{toggle_pane} Outline · {up}{down} Select · "
             "{page_up}/{page_down} Scroll"
         ),
@@ -291,6 +294,7 @@ TRANSLATIONS = {
             "No output commands in this section · {left}/{toggle_pane} Outline · "
             "{page_up}/{page_down} Scroll"
         ),
+        "command_count": "Command {index}/{total}",
         "mouse_off_suffix": " · Mouse off",
         "search_outline_title": "Search outline {index}/{total}",
         "search_page_title": "Search page {index}/{total}",
@@ -340,12 +344,12 @@ TRANSLATIONS = {
         "no_headings": "Help files contain no navigable headings: {paths}",
         "reset_state_done": "Reset browse state: {path}",
         "reset_state_missing": "No browse state found: {path}",
-        "cli_description": "Interactive Linux server help browser (curses, two panes)",
+        "cli_description": "Plakta: interactive terminal help browser (curses, two panes)",
         "cli_reset_help": "Delete the saved browse state for this shell session",
         "cli_shell_pid_help": (
             "PID of the current interactive shell (defaults to the parent PID)"
         ),
-        "cli_md_help": "Help Markdown path (overrides SERVER_HELP_FILES)",
+        "cli_md_help": "Help Markdown path (overrides PLAKTA_FILES)",
         "config_read_error": "Could not read configuration file {path}: {error}",
         "config_invalid": "Invalid configuration file: {path}",
     },
@@ -361,11 +365,11 @@ TRANSLATIONS = {
         "outline_count": "大纲 {index}/{total}",
         "content_empty": "（此分类没有正文内容）",
         "footer_left": (
-            "大纲 {index}/{total} · {enter} 预览 · "
+            "{position} · {enter} 预览 · "
             "{left}/{right} 折叠/展开 · {toggle_pane} 右侧"
         ),
         "footer_commands": (
-            "命令 {index}/{total} · {enter} 输出 · "
+            "{position} · {enter} 输出 · "
             "{left}/{toggle_pane} 大纲 · {up}{down} 选择 · "
             "{page_up}/{page_down} 滚动"
         ),
@@ -373,6 +377,7 @@ TRANSLATIONS = {
             "该分类没有可输出命令 · {left}/{toggle_pane} 大纲 · "
             "{page_up}/{page_down} 滚动阅读"
         ),
+        "command_count": "命令 {index}/{total}",
         "mouse_off_suffix": " · 鼠标关",
         "search_outline_title": "搜索目录 {index}/{total}",
         "search_page_title": "搜索当前页面 {index}/{total}",
@@ -414,10 +419,10 @@ TRANSLATIONS = {
         "no_headings": "帮助文件没有可导航的标题：{paths}",
         "reset_state_done": "已重置浏览状态：{path}",
         "reset_state_missing": "没有找到浏览状态：{path}",
-        "cli_description": "Linux 服务器交互式帮助工具（curses 双栏）",
+        "cli_description": "Plakta：终端交互式帮助工具（curses 双栏）",
         "cli_reset_help": "删除当前 Shell 会话保存的浏览状态",
         "cli_shell_pid_help": "当前交互式 Shell 的 PID（默认使用父进程 PID）",
-        "cli_md_help": "帮助 Markdown 文件路径（覆盖 SERVER_HELP_FILES）",
+        "cli_md_help": "帮助 Markdown 文件路径（覆盖 PLAKTA_FILES）",
         "config_read_error": "无法读取配置文件 {path}：{error}",
         "config_invalid": "配置文件格式无效：{path}",
     },
@@ -468,7 +473,7 @@ def config_dir() -> Path:
     base = os.environ.get("XDG_CONFIG_HOME")
     if not base:
         base = os.path.join(os.path.expanduser("~"), ".config")
-    return Path(base).expanduser() / "server-help"
+    return Path(base).expanduser() / "plakta"
 
 
 def config_path() -> Path:
@@ -544,7 +549,7 @@ def _coerce_bool(value, fallback: bool) -> bool:
 
 
 def load_config(path: Optional[Path] = None) -> AppConfig:
-    """Load ~/.config/server-help/config.toml, falling back per field."""
+    """Load ~/.config/plakta/config.toml, falling back per field."""
     config = default_config()
     path = Path(path).expanduser() if path is not None else config_path()
     try:
@@ -759,6 +764,7 @@ class Node:
     parent: Optional["Node"] = None
     children: List["Node"] = field(default_factory=list)
     command: Optional[str] = None
+    command_block: bool = False
     start: int = 0
     end: int = 0
     content: str = ""
@@ -825,24 +831,62 @@ def _is_bold_only(inline) -> bool:
     return seen_strong and depth == 0
 
 
+def _marked_command_inline(inline) -> tuple[Optional[int], bool]:
+    """Return (inline-code child index, marker-present) for a marked entry.
+
+    Only the last non-empty inline code span before the first `<!-- cmd -->`
+    marker is eligible.  Code after the marker is ordinary text.
+    """
+    last_code: Optional[int] = None
+    for index, child in enumerate(inline.children or []):
+        if child.type == "html_inline" and CMD_MARKER_RE.match(
+            child.content.strip()
+        ):
+            return last_code, True
+        if child.type == "code_inline" and child.content.strip():
+            last_code = index
+    return None, False
+
+
 def _extract_command(inline) -> Optional[str]:
     """Return the command for a marked entry, else None.
 
-    Only entries with the explicit `<!-- cmd -->` marker are eligible.  This
-    prevents paths, keybindings, and parameters from being treated as commands.
+    Only entries with the explicit `<!-- cmd -->` marker are eligible.  The
+    marker applies to the last inline code before it, so descriptions may
+    contain other inline code without becoming output commands.
     """
-    marked = False
-    codes: List[str] = []
-    for child in inline.children or []:
-        if child.type == "html_inline" and CMD_MARKER_RE.match(child.content.strip()):
-            marked = True
-        elif child.type == "code_inline" and child.content.strip():
-            codes.append(child.content.strip())
-    if not marked or not codes:
+    index, marked = _marked_command_inline(inline)
+    if not marked:
         return None
-    # The command is the last code span, so a description may contain inline
-    # code before it (e.g. "查看 `nginx` 状态：`systemctl status nginx`").
-    return codes[-1]
+    if index is None:
+        warnings.warn(
+            "Ignoring <!-- cmd --> with no preceding inline code",
+            UserWarning,
+            stacklevel=3,
+        )
+        return None
+    return inline.children[index].content.strip()
+
+
+def _is_command_fence(token) -> bool:
+    if token.type != "fence":
+        return False
+    return (token.info or "").strip().lower() == COMMAND_FENCE_INFO
+
+
+def _command_fence_body(token) -> str:
+    """Return fenced command text, preserving internal newlines and indentation."""
+    content = token.content
+    if content.endswith("\n"):
+        content = content[:-1]
+    return content
+
+
+def _command_block_title(command: str) -> str:
+    for line in command.splitlines():
+        if line.strip():
+            return line.strip()
+    return "Command block"
 
 
 def _next_inline(tokens, start: int):
@@ -967,6 +1011,25 @@ def parse_markdown(text: str) -> Node:
                     current_group = parent.add_child(
                         Node(kind="group", title=title, start=token.map[0])
                     )
+            index += 1
+            continue
+
+        if token.type == "fence" and _is_command_fence(token):
+            body = _command_fence_body(token)
+            if body.strip():
+                parent = current_group or current_section or current_category or root
+                start_line = token.map[0] if token.map else 0
+                end_line = token.map[1] if token.map else start_line
+                parent.add_child(
+                    Node(
+                        kind="entry",
+                        title=_command_block_title(body),
+                        command=body,
+                        command_block=True,
+                        start=start_line,
+                        end=end_line,
+                    )
+                )
             index += 1
             continue
 
@@ -1438,8 +1501,8 @@ def search_headings(root: Node, query: str) -> List[Tuple[Node, str]]:
 # ---------- State ----------
 """Per-shell-session browse state.
 
-State is saved under ~/.cache/server-help and keyed by the interactive shell's
-PID, so different SSH windows do not overwrite each other.  No daemon or
+State is saved under ~/.cache/plakta/sessions and keyed by the interactive
+shell's PID, so different SSH windows do not overwrite each other.  No daemon or
 database is involved.
 
 Version 3 stores the two-pane UI state: left-tree cursor/expansion, which pane
@@ -1474,8 +1537,16 @@ class UiState:
 def cache_dir() -> Path:
     base = os.environ.get("XDG_CACHE_HOME")
     if base:
-        return Path(base) / "server-help"
-    return Path.home() / ".cache" / "server-help"
+        return Path(base).expanduser() / "plakta"
+    return Path.home() / ".cache" / "plakta"
+
+
+def state_dir() -> Path:
+    return cache_dir() / "sessions"
+
+
+def parsed_cache_dir() -> Path:
+    return cache_dir() / "parsed"
 
 
 def state_filename(shell_pid: Optional[object]) -> str:
@@ -1486,7 +1557,7 @@ def state_filename(shell_pid: Optional[object]) -> str:
 
 
 def state_path(shell_pid: Optional[object]) -> Path:
-    return cache_dir() / state_filename(shell_pid)
+    return state_dir() / state_filename(shell_pid)
 
 
 def load_state(path: Path, root: Node, md_hash: str) -> UiState:
@@ -1621,11 +1692,11 @@ def prune_states(
     Each interactive shell owns one ``state-<pid>.json`` and nothing else ever
     removes it, so they accumulate silently over time.  Only files whose PID
     is provably gone are removed, which keeps the position of long-lived shells
-    (tmux/SSH) that simply have not opened helpme recently.  The current
+    (tmux/SSH) that simply have not opened plakta recently.  The current
     session's file, ``state-default.json`` and non-PID names are never touched.
     Failures are ignored so a read-only cache directory stays harmless.
     """
-    directory = cache if cache is not None else cache_dir()
+    directory = cache if cache is not None else state_dir()
     protected = None
     if current_pid is not None and str(current_pid).strip():
         protected = state_filename(current_pid)
@@ -1737,7 +1808,10 @@ def tail_truncate_cells(text: str, max_cells: int) -> str:
 
 
 def inline_spans(
-    inline, base_style: str = "text", language: str = DEFAULT_LANGUAGE
+    inline,
+    base_style: str = "text",
+    language: str = DEFAULT_LANGUAGE,
+    command_index: Optional[int] = None,
 ) -> List[Span]:
     """Convert a markdown-it inline token into styled spans."""
     spans: List[Span] = []
@@ -1745,7 +1819,7 @@ def inline_spans(
     italic = 0
     strike = 0
     link = 0
-    for child in inline.children or []:
+    for child_index, child in enumerate(inline.children or []):
         if child.type == "text":
             if bold:
                 style = "bold"
@@ -1759,7 +1833,12 @@ def inline_spans(
                 style = base_style
             spans.append(Span(child.content, style))
         elif child.type == "code_inline":
-            spans.append(Span(child.content, "inline"))
+            style = (
+                "command_inline"
+                if command_index is not None and child_index == command_index
+                else "inline"
+            )
+            spans.append(Span(child.content, style))
         elif child.type == "strong_open":
             bold += 1
         elif child.type == "strong_close":
@@ -2057,7 +2136,10 @@ def build_content_lines(
     quote_gutter = markers.preview.quote_gutter or "│"
     rule_marker = markers.preview.rule or "─"
     width = max(10, width)
-    source = clean_markdown(node.content).replace("\t", "    ")
+    # Keep the inline <!-- cmd --> markers during rendering so the renderer can
+    # map the marker to the correct inline code span. inline_spans() skips raw
+    # HTML, so the markers themselves remain invisible.
+    source = node.content.replace("\t", "    ")
     if not source:
         source = node.title
     tokens = _CONTENT_MD.parse(source)
@@ -2166,13 +2248,13 @@ def build_content_lines(
 
                 if command_id:
                     prefix = Span(indent + command_marker + " ", "command")
-                    item_spans = inline_spans(inline, "text", language)
-                    # Only the last code span is the output command; other
-                    # inline code in the description stays ordinary text.
-                    for span in reversed(item_spans):
-                        if span.style == "inline":
-                            span.style = "command_inline"
-                            break
+                    command_index = _marked_command_inline(inline)[0]
+                    item_spans = inline_spans(
+                        inline,
+                        "text",
+                        language,
+                        command_index=command_index,
+                    )
                 elif task_marker is not None:
                     prefix = Span(indent + task_marker, "muted")
                     item_spans = _strip_span_prefix(
@@ -2199,11 +2281,31 @@ def build_content_lines(
 
         if token.type in ("fence", "code_block"):
             _append_blank(lines)
+            relative_start = token.map[0] if token.map else -1
+            entry = entry_by_start.get(node.start + relative_start)
+            command_block = (
+                entry is not None
+                and entry.command_block
+                and bool(entry.command)
+            )
+            command_id = entry.id if command_block else None
             content = token.content.rstrip("\n")
-            for code_line in content.split("\n"):
-                line_spans = [Span(code_gutter + " ", "muted"), Span(code_line, "code")]
+            for line_index, code_line in enumerate(content.split("\n")):
+                if command_block:
+                    prefix_text = (
+                        command_marker if line_index == 0 else code_gutter
+                    )
+                    line_spans = [
+                        Span(prefix_text + " ", "command"),
+                        Span(code_line, "command_inline"),
+                    ]
+                else:
+                    line_spans = [
+                        Span(code_gutter + " ", "muted"),
+                        Span(code_line, "code"),
+                    ]
                 for wrapped in wrap_spans(line_spans, width, hard=True):
-                    lines.append(ContentLine(wrapped, "code"))
+                    lines.append(ContentLine(wrapped, "code", command_id))
             index += 1
             continue
 
@@ -2325,6 +2427,19 @@ _KEY_LABELS = {
 }
 
 
+HEADER_HINT_PRIORITY = {
+    # Lower numbers are more important and survive narrower terminals.
+    "quit": 1,
+    "toggle_pane": 2,
+    "edit": 3,
+    "search": 4,
+    "toggle_mouse": 5,
+    "reset_outline": 6,
+    "expand_all": 7,
+    "collapse_all": 8,
+}
+
+
 def display_key_name(token: str) -> str:
     token = normalize_key_name(token) or ""
     if token.startswith("ctrl+") and len(token) == 6:
@@ -2332,6 +2447,10 @@ def display_key_name(token: str) -> str:
     if token in _KEY_LABELS:
         return _KEY_LABELS[token]
     if re.fullmatch(r"f(?:[1-9]|1[0-2])", token):
+        return token.upper()
+    if len(token) == 1 and token.isalpha():
+        # Display letter shortcuts in the same capitalized style as named
+        # keys; key_token() still matches the original lowercase input.
         return token.upper()
     return token
 
@@ -2516,7 +2635,9 @@ class Tui:
         self.content_width = -1
         self._content_detached = False
         self._debug_file = None
-        debug_path = os.environ.get("HELPME_DEBUG_INPUT")
+        debug_path = os.environ.get("PLAKTA_DEBUG_INPUT") or os.environ.get(
+            "HELPME_DEBUG_INPUT"
+        )
         if debug_path:
             try:
                 self._debug_file = open(debug_path, "a", encoding="utf-8")
@@ -2545,11 +2666,14 @@ class Tui:
     def _t(self, key: str, **values) -> str:
         return translate(self.language, key, **values)
 
-    def _hint_spans(
-        self, key: str, bold_fields: Set[str], **values
+    def _hint_spans_from_template(
+        self,
+        template: str,
+        bold_fields: Set[str],
+        normal_fields: Optional[Set[str]] = None,
+        **values,
     ) -> List[Span]:
-        """Render a hint template with bold shortcut names and dim notes."""
-        template = translation_template(self.language, key)
+        normal_fields = normal_fields or set()
         spans: List[Span] = []
         position = 0
         for match in re.finditer(r"\{(\w+)\}", template):
@@ -2558,19 +2682,42 @@ class Tui:
                 spans.append(Span(literal, "muted"))
             name = match.group(1)
             text = str(values.get(name, match.group(0)))
-            spans.append(
-                Span(text, "bold" if name in bold_fields else "muted")
-            )
+            if name in normal_fields:
+                style = "text"
+            elif name in bold_fields:
+                style = "bold"
+            else:
+                style = "muted"
+            spans.append(Span(text, style))
             position = match.end()
         tail = template[position:]
         if tail:
             spans.append(Span(tail, "muted"))
         return spans
 
+    def _hint_spans(
+        self,
+        key: str,
+        bold_fields: Set[str],
+        normal_fields: Optional[Set[str]] = None,
+        **values,
+    ) -> List[Span]:
+        """Render a hint template with bold shortcuts and dim descriptions.
+
+        ``normal_fields`` keeps selected values in the normal body text style;
+        it is used for footer position information.
+        """
+        return self._hint_spans_from_template(
+            translation_template(self.language, key),
+            bold_fields,
+            normal_fields,
+            **values,
+        )
+
     def _redirect_tty(self):
         """Point stdin/stdout at /dev/tty while curses is active.
 
-        A caller (for example the Ctrl+G widget) may run helpme with stdout as
+        A caller (for example the Ctrl+G widget) may run plakta with stdout as
         a command-substitution pipe.  Curses must draw on the real terminal,
         then restore stdout so only the selected command is printed.  stderr is
         left alone for diagnostics.
@@ -2942,27 +3089,110 @@ class Tui:
             label_attr = self.focus_border_attr if focused else self.border_attr
             self._safe(top, left + 2, " " + label + " ", label_attr, width - 3)
 
-    def _header_hint_spans(self) -> List[Span]:
-        return self._hint_spans(
-            "header_hint",
-            {
-                "toggle_pane",
-                "edit",
-                "search",
-                "reset_outline",
-                "expand_all",
-                "collapse_all",
-                "toggle_mouse",
-                "quit",
-            },
-            toggle_pane=display_key_name(self.keys.key("toggle_pane")),
-            edit=display_key_name(self.keys.key("edit")),
-            search=display_key_name(self.keys.key("search")),
-            reset_outline=display_key_name(self.keys.key("reset_outline")),
-            expand_all=display_key_name(self.keys.key("expand_all")),
-            collapse_all=display_key_name(self.keys.key("collapse_all")),
-            toggle_mouse=display_key_name(self.keys.key("toggle_mouse")),
-            quit=display_key_name(self.keys.key("quit")),
+    def _header_hint_values(self) -> Dict[str, str]:
+        return {
+            "toggle_pane": display_key_name(self.keys.key("toggle_pane")),
+            "edit": display_key_name(self.keys.key("edit")),
+            "search": display_key_name(self.keys.key("search")),
+            "reset_outline": display_key_name(self.keys.key("reset_outline")),
+            "expand_all": display_key_name(self.keys.key("expand_all")),
+            "collapse_all": display_key_name(self.keys.key("collapse_all")),
+            "toggle_mouse": display_key_name(self.keys.key("toggle_mouse")),
+            "quit": display_key_name(self.keys.key("quit")),
+        }
+
+    def _header_hint_items(
+        self,
+    ) -> List[Tuple[str, List[Span], int, int]]:
+        """Split the translated header into independently collapsible items."""
+        template = translation_template(self.language, "header_hint")
+        values = self._header_hint_values()
+        bold_fields = set(values)
+        items: List[Tuple[str, List[Span], int, int]] = []
+        for chunk in re.split(r" {2,}", template.strip()):
+            match = re.search(r"\{(\w+)\}", chunk)
+            if match is None:
+                continue
+            field = match.group(1)
+            spans = self._hint_spans_from_template(
+                chunk, bold_fields, **values
+            )
+            text = "".join(span.text for span in spans)
+            items.append(
+                (
+                    field,
+                    spans,
+                    text_cells(text),
+                    HEADER_HINT_PRIORITY.get(field, 100),
+                )
+            )
+        return items
+
+    def _compose_header_hint(
+        self,
+        items: List[Tuple[str, List[Span], int, int]],
+        visible: Set[int],
+        show_ellipsis: bool,
+    ) -> List[Span]:
+        spans: List[Span] = []
+        index = 0
+        while index < len(items):
+            if index in visible:
+                if spans:
+                    spans.append(Span("  ", "muted"))
+                spans.extend(items[index][1])
+                index += 1
+                continue
+            while index < len(items) and index not in visible:
+                index += 1
+            if show_ellipsis:
+                if spans:
+                    spans.append(Span("  ", "muted"))
+                spans.append(Span("…", "muted"))
+        return spans
+
+    def _header_hint_width(
+        self,
+        items: List[Tuple[str, List[Span], int, int]],
+        visible: Set[int],
+        show_ellipsis: bool,
+    ) -> int:
+        return text_cells(
+            "".join(
+                span.text
+                for span in self._compose_header_hint(
+                    items, visible, show_ellipsis
+                )
+            )
+        )
+
+    def _header_hint_spans(
+        self, max_width: Optional[int] = None
+    ) -> List[Span]:
+        items = self._header_hint_items()
+        if not items:
+            return []
+        visible = set(range(len(items)))
+        if max_width is None:
+            return self._compose_header_hint(items, visible, False)
+
+        def fits(show_ellipsis: bool) -> bool:
+            return (
+                self._header_hint_width(items, visible, show_ellipsis)
+                <= max_width
+            )
+
+        # Fit without the optional ellipsis first, so the marker itself never
+        # causes a higher-priority shortcut to be hidden.
+        while len(visible) > 1 and not fits(False):
+            lowest = max(
+                visible, key=lambda item_index: items[item_index][3]
+            )
+            visible.remove(lowest)
+
+        hidden = len(visible) < len(items)
+        return self._compose_header_hint(
+            items, visible, hidden and fits(True)
         )
 
     def draw(self) -> None:
@@ -2975,13 +3205,16 @@ class Tui:
 
         if self.mode == "search":
             self._draw_search_view(height, width)
+            self._draw_signature(height, width)
             self.stdscr.refresh()
             return
 
         layout = self._layout()
         self._ensure_content(layout)
 
-        self._draw_spans(0, 0, width - 1, self._header_hint_spans(), False)
+        self._draw_spans(
+            0, 0, width - 1, self._header_hint_spans(width - 1), False
+        )
 
         visible = self._visible()
         left_title = self._t("outline")
@@ -3005,6 +3238,7 @@ class Tui:
         self._draw_left(layout)
         self._draw_right(layout)
         self._draw_footer(layout)
+        self._draw_signature(height, width)
         self.stdscr.refresh()
 
     def _draw_left(self, layout: Layout) -> None:
@@ -3059,10 +3293,23 @@ class Tui:
                 width,
             )
 
+    def _footer_text_width(self, width: int) -> int:
+        """Reserve the bottom-right corner for the product signature."""
+        reserved = text_cells(PRODUCT_SIGNATURE) + 2
+        return max(1, width - 1 - reserved)
+
+    def _draw_signature(self, height: int, width: int) -> None:
+        cells = text_cells(PRODUCT_SIGNATURE)
+        x = width - 1 - cells
+        if height <= 0 or x <= 0:
+            return
+        self._safe(height - 1, x, PRODUCT_SIGNATURE, curses.A_DIM, cells)
+
     def _draw_footer(self, layout: Layout) -> None:
         height, width = self._screen_size()
+        footer_width = self._footer_text_width(width)
         if self.notice:
-            self._safe(height - 1, 0, self.notice, self.accent_attr, width - 1)
+            self._safe(height - 1, 0, self.notice, self.accent_attr, footer_width)
             return
 
         visible = self._visible()
@@ -3075,8 +3322,10 @@ class Tui:
             spans = self._hint_spans(
                 "footer_left",
                 {"enter", "left", "right", "toggle_pane"},
-                index=left_index,
-                total=left_total,
+                {"position"},
+                position=self._t(
+                    "outline_count", index=left_index, total=left_total
+                ),
                 enter=display_key_name(self.keys.key("enter")),
                 left=display_key_name(self.keys.key("left")),
                 right=display_key_name(self.keys.key("right")),
@@ -3094,8 +3343,10 @@ class Tui:
                     "page_up",
                     "page_down",
                 },
-                index=command_index,
-                total=command_total,
+                {"position"},
+                position=self._t(
+                    "command_count", index=command_index, total=command_total
+                ),
                 enter=display_key_name(self.keys.key("enter")),
                 left=display_key_name(self.keys.key("left")),
                 toggle_pane=display_key_name(self.keys.key("toggle_pane")),
@@ -3115,7 +3366,7 @@ class Tui:
             )
         if not self.mouse_enabled:
             spans.append(Span(self._t("mouse_off_suffix"), "muted"))
-        self._draw_spans(height - 1, 0, width - 1, spans, False)
+        self._draw_spans(height - 1, 0, footer_width, spans, False)
 
     def _draw_search_view(self, height: int, width: int) -> None:
         layout = self._layout()
@@ -3129,7 +3380,9 @@ class Tui:
             # A resize rebuilt the wrapped lines; remap page results to them.
             self._update_search_results()
 
-        self._draw_spans(0, 0, width - 1, self._header_hint_spans(), False)
+        self._draw_spans(
+            0, 0, width - 1, self._header_hint_spans(width - 1), False
+        )
 
         visible = self._visible()
         left_title = self._t("outline")
@@ -3366,7 +3619,9 @@ class Tui:
             )
         )
         self._fill(height - 1, 0, width, 0)
-        self._draw_spans(height - 1, 0, width - 1, spans, False)
+        self._draw_spans(
+            height - 1, 0, self._footer_text_width(width), spans, False
+        )
 
     # ---------------------------------------------------------------- helpers
 
@@ -4661,8 +4916,8 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional, Sequence
 
-TREE_CACHE_VERSION = 5
-DEFAULT_MD_NAME = "help.example.md"
+TREE_CACHE_VERSION = 6
+DEFAULT_MD_NAME = "plakta.example.md"
 
 
 def _write_bytes_atomic(path: Path, data: bytes) -> None:
@@ -4680,7 +4935,7 @@ def _write_bytes_atomic(path: Path, data: bytes) -> None:
 
 
 def _tree_cache_path(md_hash: str) -> Path:
-    return cache_dir() / "tree-v{0}-{1}.pickle".format(
+    return parsed_cache_dir() / "tree-v{0}-{1}.pickle".format(
         TREE_CACHE_VERSION, md_hash
     )
 
@@ -4786,8 +5041,13 @@ def _read_documents(
 
 
 def _env_md_paths() -> List[Path]:
-    """Read SERVER_HELP_FILES as a colon-separated list of Markdown paths."""
-    raw = os.environ.get("SERVER_HELP_FILES", "")
+    """Read PLAKTA_FILES as a colon-separated list of Markdown paths.
+
+    SERVER_HELP_FILES is still accepted for users upgrading from the old name.
+    """
+    raw = os.environ.get("PLAKTA_FILES")
+    if raw is None:
+        raw = os.environ.get("SERVER_HELP_FILES", "")
     if not raw.strip():
         return []
     return [Path(part).expanduser() for part in raw.split(":") if part.strip()]
@@ -4809,7 +5069,7 @@ def _resolve_md(args: argparse.Namespace) -> Path:
 
 def _build_parser(language: str = DEFAULT_LANGUAGE) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="helpme",
+        prog="plakta",
         description=translate(language, "cli_description"),
     )
     parser.add_argument(

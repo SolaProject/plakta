@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import help as state
-from help import (
+import plakta as state
+from plakta import (
     MOUSE_WHEEL_DOWN,
     MOUSE_WHEEL_UP,
     AppConfig,
@@ -100,6 +100,16 @@ class TuiLogicTests(unittest.TestCase):
         self.assertEqual([n.title for n, _d in self.app._visible()], ["A", "B", "C"])
         self.assertEqual(self.app.expanded, set())
 
+    def test_product_signature_is_dim_at_bottom_right(self):
+        calls = []
+        self.app._safe = (
+            lambda y, x, text, attr=0, max_cells=None:
+            calls.append((y, x, text, attr, max_cells))
+        )
+        self.app._draw_signature(10, 60)
+        self.assertIn((9, 53, "plakta", curses.A_DIM, 6), calls)
+        self.assertEqual(self.app._footer_text_width(60), 51)
+
     def test_left_selection_drives_right_content(self):
         self.app._ensure_content()
         self.assertEqual(self.app._selected_node().title, "A")
@@ -120,6 +130,33 @@ class TuiLogicTests(unittest.TestCase):
         two = self.root.children[0].children[0].children[2].children[0]
         self.assertEqual(app.selected_command_id, two.id)
         self.assertNotEqual(app.selected_command_id, one.id)
+
+    def test_multiline_command_block_is_one_selection_and_inserts_whole_body(self):
+        app = self._make(
+            "## A\n\n"
+            "- inline: `echo one` <!-- cmd -->\n\n"
+            "```bash:cmd\n"
+            "echo two\n"
+            "  echo three\n"
+            "```\n\n"
+            "```bash\n"
+            "echo plain\n"
+            "```\n"
+        )
+        self.assertEqual(len(app.command_ids), 2)
+        block = next(
+            node for node in app.root.walk() if node.command_block
+        )
+        self.assertEqual(
+            app.command_ids,
+            [app.command_ids[0], block.id],
+        )
+        app.selected_command_id = block.id
+        self.assertEqual(
+            app._insert_selected(),
+            "echo two\n  echo three",
+        )
+        self.assertIn(block.id, app.command_ids)
 
     def test_command_text_is_accented_but_inline_code_is_body_text(self):
         app = self._make(SAMPLE)
@@ -1016,7 +1053,7 @@ class EditFeatureTests(unittest.TestCase):
             calls.append(argv)
             return type("Result", (), {"returncode": 0})()
 
-        with patch("help.subprocess.run", side_effect=fake_run):
+        with patch("plakta.subprocess.run", side_effect=fake_run):
             with patch.object(app, "_suspend_ui"):
                 with patch.object(app, "_resume_ui"):
                     app.handle("e")
@@ -1038,7 +1075,7 @@ class EditFeatureTests(unittest.TestCase):
             calls.append(argv)
             return type("Result", (), {"returncode": 0})()
 
-        with patch("help.subprocess.run", side_effect=fake_run):
+        with patch("plakta.subprocess.run", side_effect=fake_run):
             with patch.object(app, "_suspend_ui"):
                 with patch.object(app, "_resume_ui"):
                     app._edit_current_document()
@@ -1116,7 +1153,7 @@ class EditFeatureTests(unittest.TestCase):
                 handle.write(new_text)
             return type("Result", (), {"returncode": 0})()
 
-        with patch("help.subprocess.run", side_effect=fake_run):
+        with patch("plakta.subprocess.run", side_effect=fake_run):
             with patch.object(app, "_suspend_ui"):
                 with patch.object(app, "_resume_ui"):
                     app._edit_current_document()
@@ -1133,7 +1170,7 @@ class EditFeatureTests(unittest.TestCase):
         app, root, _paths = self._app(
             [("doc.md", "# Doc\n\n## Cat\n\n- c: `echo one` <!-- cmd -->\n")]
         )
-        with patch("help.subprocess.run", side_effect=FileNotFoundError("missing")):
+        with patch("plakta.subprocess.run", side_effect=FileNotFoundError("missing")):
             with patch.object(app, "_suspend_ui") as suspend:
                 with patch.object(app, "_resume_ui") as resume:
                     app._edit_current_document()

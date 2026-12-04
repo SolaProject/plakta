@@ -1,6 +1,6 @@
 # Server Help
 
-> `helpme` opens a two-pane browser (outline on the left, content on the right). Press Enter on a command to print it; in a shell, press Ctrl+G to insert it into the input line without executing it.
+> `plakta` opens a two-pane browser (outline on the left, content on the right). Press Enter on a command to print it; in a shell, press Ctrl+G to insert it into the input line without executing it.
 
 ## Server Maintenance
 

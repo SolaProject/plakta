@@ -1,100 +1,182 @@
-# helpme
+# Plakta
 
 [English](README.md) | [简体中文](README-zh-CN.md)
 
-A lightweight, interactive help browser for Linux servers. It is a single-file Python program with PEP 723 inline dependencies, run through `uv run --script`.
+Plakta is a lightweight, interactive help browser for Linux servers and terminals. It is a single-file Python program with PEP 723 inline dependencies, and it can also be installed as a normal per-user `uv tool`.
 
-- Only `help.py`, the bundled `help.example.md`, and the optional `shell/help.bash` are required.
-- No venv, `requirements.txt`, fzf, or background process is needed.
+- The source is one file, `plakta.py`; the bundled `plakta.example.md` is the default content source.
+- No system-wide installation, venv, `requirements.txt`, fzf, or background process is needed.
 - Configured Markdown documents are read at startup, then navigation stays entirely in memory.
-- `SERVER_HELP_FILES` can point at one or more of your own Markdown files; each file becomes an independent top-level category.
-- `helpme`: curses two-pane browsing. The left pane is a heading tree; the right pane shows the selected category's Markdown content live.
-- Pressing Enter on a command prints it to stdout. The Ctrl+G widget captures it and inserts it into the Readline input line, and **never executes it automatically**.
-- `helpme --reset`: clears the browse position for the current shell session.
+- `PLAKTA_FILES` can point at one or more of your own Markdown files; each file becomes an independent top-level category.
+- `plakta`: curses two-pane browsing. The left pane is a heading tree; the right pane shows the selected category's Markdown content live.
+- Pressing Enter on a command prints it to stdout. The Ctrl+G widget captures it and inserts it into the shell input line, and **never executes it automatically**.
+- `plakta --reset`: clears the browse position for the current shell session.
 
-## Install uv
+## Installation
+
+Plakta is installed per user with `uv tool`. No `sudo`, system package manager, or system-wide Python changes are involved.
+
+### Quick install
+
+From a local checkout:
+
+```bash
+git clone https://github.com/USERNAME/plakta.git
+cd plakta
+./install.sh
+```
+
+Or run the installer directly:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/USERNAME/plakta/main/install.sh | sh
+```
+
+The remote form fetches the repository with `git` into a temporary directory, installs it, and then removes the temporary checkout. It does not depend on any other file being present next to the downloaded script.
+
+The installer:
+
+- checks that `uv` is available and points to the official installation documentation if it is not (it never installs `uv` silently);
+- installs or upgrades Plakta with `uv tool install`;
+- installs the Bash integration to `$XDG_CONFIG_HOME/plakta/bash.sh` and, when available, the Zsh integration to `$XDG_CONFIG_HOME/plakta/zsh.sh`;
+- updates a clearly marked block in `~/.bashrc` or `~/.zshrc`, backing up the file first and never duplicating the block;
+- warns you when `~/.local/bin` is not on `PATH` and shows the line to add;
+- creates the configuration and cache directories without deleting existing user files.
+
+Only the shell you are actually using is configured. If the installer cannot detect it, it asks you to choose Bash or Zsh, or to skip shell integration.
+
+### Install with uv directly
+
+If you prefer to manage the tool yourself:
+
+```bash
+uv tool install /path/to/plakta
+```
+
+Then source the integration script from your shell configuration:
+
+```bash
+# Bash
+source "${XDG_CONFIG_HOME:-$HOME/.config}/plakta/bash.sh"
+
+# Zsh
+source "${XDG_CONFIG_HOME:-$HOME/.config}/plakta/zsh.sh"
+```
+
+`bash.sh` and `zsh.sh` are created by `install.sh`. Running `uv tool install` alone installs only the `plakta` command, not the Ctrl+G shell widget.
+
+### If uv is missing
+
+Install uv using its official installer or your package manager:
 
 ```bash
 curl -LsSf https://astral.sh/uv/install.sh | sh
-# Or install uv with your distribution/package manager
 ```
 
-## Install the Help Tool (Ubuntu 24.04)
+Official documentation: <https://docs.astral.sh/uv/getting-started/installation/>
+
+Reopen the shell, then run `install.sh` again.
+
+### PATH
+
+`uv tool` installs executables into `~/.local/bin` by default. If that directory is not on `PATH`, add it once in the startup file for your shell:
 
 ```bash
-sudo mkdir -p /opt/server-help
-sudo chown "$USER":"$USER" /opt/server-help
-# Put help.py, help.example.md, and shell/ into /opt/server-help
-
-chmod +x /opt/server-help/help.py
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
-Add this to `~/.bashrc`:
+Do not add the same line to multiple startup files. The installer reports this situation but does not edit `PATH` for you.
+
+### Try it without installing
 
 ```bash
-source /opt/server-help/shell/help.bash
+git clone https://github.com/USERNAME/plakta.git
+cd plakta
+uv run --script plakta.py
+# Or select a command, then insert it with the widget after sourcing:
+source shell/plakta.bash
 ```
 
-Log in again or run `source ~/.bashrc`. The command is named `helpme`, so it does not override Bash's built-in `help`; both can be used together.
+The script derives its sample document from its own location, so it works directly from a checkout.
 
-On first run, `uv` installs `markdown-it-py` into the uv cache according to the PEP 723 metadata at the top of `help.py`. You do not need to create a virtual environment manually.
+### Update
 
-### Try It from the Repository Without Installing
+Updating is the same idempotent operation as installing. From a checkout:
 
 ```bash
-cd /path/to/helpme
-source shell/help.bash
-helpme
-# Or run directly: uv run --script help.py
+git pull
+./update.sh
 ```
 
-The script derives `SERVER_HELP_HOME` from its own location. If `uv` is not on `PATH`, set:
+Or run the remote update wrapper:
 
 ```bash
-export SERVER_HELP_UV=/path/to/uv
+curl -fsSL https://raw.githubusercontent.com/USERNAME/plakta/main/update.sh | sh
 ```
+
+`update.sh` reinstalls the current source with `uv tool install --force` and refreshes the managed shell integration without duplicating configuration blocks. Running `./install.sh` again has the same effect.
+
+### Uninstall
+
+```bash
+./uninstall.sh
+```
+
+This removes the `plakta` tool, the integration scripts, and the marked shell configuration blocks. Your Markdown documents, configuration, and cache are kept.
+
+The `.plakta-backup.*` files are snapshots only. The uninstaller never restores an old backup; it edits the current `.bashrc` / `.zshrc` in place and removes only the marked Plakta block, so changes you made after installation are preserved.
+
+To remove the configuration and cache as well, run:
+
+```bash
+./uninstall.sh --purge
+```
+
+The uninstaller is safe to run repeatedly.
 
 ## Usage
 
 ```bash
-helpme                 # Browse; Enter on a command prints it to stdout
-helpme --reset         # Reset the browse position for the current shell
+plakta                 # Browse; Enter on a command prints it to stdout
+plakta --reset         # Reset the browse position for the current shell
 ```
+
+The top shortcut bar fits the terminal width. When space is short it hides low-priority hints first, using `…` to show that some are folded; hidden shortcuts remain active.
 
 ### Configure Markdown Documents
 
-By default, the program reads `help.example.md` from its own directory. When `SERVER_HELP_FILES` is set, only the files named by the environment variable are loaded, and the example document is not added:
+By default, the program reads `plakta.example.md` from its own directory. When `PLAKTA_FILES` is set, only the files named by the environment variable are loaded, and the example document is not added:
 
 ```bash
 # Single file
-export SERVER_HELP_FILES="$HOME/docs/server.md"
+export PLAKTA_FILES="$HOME/docs/server.md"
 
 # Multiple files, separated by the Unix path separator ":"
-export SERVER_HELP_FILES="$HOME/docs/server.md:$HOME/docs/mac.md"
+export PLAKTA_FILES="$HOME/docs/server.md:$HOME/docs/mac.md"
 
 # Relative paths resolve from the current working directory
-export SERVER_HELP_FILES="docs/server.md:docs/mac.md"
+export PLAKTA_FILES="docs/server.md:docs/mac.md"
 ```
 
 Each file becomes an independent top-level category on the left; content is never merged. The category name prefers the file's first level-1 heading (`# Title`); if there is no level-1 heading, the filename without the `.md` extension is used. The internal `##`, `###`, and deeper levels keep their original order.
 
-When `SERVER_HELP_FILES` is empty or unset, `help.example.md` is used. If a configured file is missing, unreadable, or fails to parse, the program prints an explicit error and exits instead of silently falling back to the example. `--md` still overrides the environment variable for a single file.
+When `PLAKTA_FILES` is empty or unset, `plakta.example.md` is used. If a configured file is missing, unreadable, or fails to parse, the program prints an explicit error and exits instead of silently falling back to the example. `--md` still overrides the environment variable for a single file.
 
-A Chinese version of the sample document is included as `help.example-zh-CN.md`.
+A Chinese version of the sample document is included as `plakta.example-zh-CN.md`.
 
 ## Appearance and Keybinding Configuration
 
 Runtime styles and keybindings are read from:
 
 ```text
-~/.config/server-help/config.toml
+~/.config/plakta/config.toml
 ```
 
-When `XDG_CONFIG_HOME` is set, `$XDG_CONFIG_HOME/server-help/config.toml` is used instead. A missing file means the built-in defaults. `config.example.toml` in the repository is a complete example; copy it to the path above and edit as needed:
+When `XDG_CONFIG_HOME` is set, `$XDG_CONFIG_HOME/plakta/config.toml` is used instead. A missing file means the built-in defaults. `config.example.toml` in the repository is a complete example; copy it to the path above and edit as needed:
 
 ```bash
-mkdir -p ~/.config/server-help
-cp config.example.toml ~/.config/server-help/config.toml
+mkdir -p ~/.config/plakta
+cp config.example.toml ~/.config/plakta/config.toml
 ```
 
 ### `language` — user interface language
@@ -181,7 +263,7 @@ The two panes start at roughly 36% / 64% width and can be adjusted with `style.o
 
 Enter in the outline only switches focus to the right preview pane; it no longer expands or enters a child category. Press `←` or `Backspace` in the right pane to return to the outline. The right arrow follows strict priority: expand a collapsed heading; do nothing if it is already expanded; switch to the right preview pane when there are no child headings to expand. Expanding, collapsing, or resetting the outline never changes the selected command or scroll position in the right pane; if collapsing or resetting hides the current selection, the cursor moves to the nearest visible parent.
 
-Mouse: the wheel over the left pane scrolls the outline; clicking anywhere in the left pane focuses it, and clicking a heading also selects it. Clicking the disclosure triangle or double-clicking a heading toggles it. The wheel over the right pane scrolls content; clicking anywhere in the right pane focuses it, and clicking a command also selects it. Double-clicking a command behaves like selecting it and pressing Enter (output, or insertion through Ctrl+G). In the right pane, ↑/↓ move only between commands marked with `<!-- cmd -->`; notes, group labels, and code blocks are never selected. PageUp/PageDown, Home/End, and the wheel only change the scroll position, never the selected command. Both X10 and SGR extended mouse protocols are supported; unrecognized terminal escape sequences are ignored instead of being mistaken for Esc and quitting.
+Mouse: the wheel over the left pane scrolls the outline; clicking anywhere in the left pane focuses it, and clicking a heading also selects it. Clicking the disclosure triangle or double-clicking a heading toggles it. The wheel over the right pane scrolls content; clicking anywhere in the right pane focuses it, and clicking a command also selects it. Double-clicking a command behaves like selecting it and pressing Enter (output, or insertion through Ctrl+G). In the right pane, ↑/↓ move only between insertable commands: marked inline commands and whole `bash:cmd` blocks; notes, group labels, ordinary code blocks, and plain inline code are never selected. PageUp/PageDown, Home/End, and the wheel only change the scroll position, never the selected command. Both X10 and SGR extended mouse protocols are supported; unrecognized terminal escape sequences are ignored instead of being mistaken for Esc and quitting.
 
 The focused pane uses an accent border and a `●` title marker; the unfocused pane uses a dim border and `○`. Selected categories and commands fill the row with the `#303030` background and a `▍` accent gutter; body text uses the terminal's default foreground. Color terminals use approximate 256-color values, and terminals without 256-color support fall back to reverse video.
 
@@ -194,26 +276,58 @@ Left icons: `▶` expandable but collapsed, `▼` expanded, `￭` a heading with
 
 Results update as you type; `↑/↓` select a result, `Enter` jumps to it, and `Esc` cancels and restores the pre-search category, expansion state, pane focus, command selection, and scroll position. Locating a command in the right-pane search only selects it; it is never inserted directly. Exit search and press Enter when you want to output it. `Backspace` deletes a character and `Ctrl+U` clears the query.
 
-When mouse capture is enabled, some terminals intercept native drag selection. Hold Shift while dragging (when the terminal supports it), or press `Ctrl+T` to disable mouse capture and use the terminal's native selection/copy. If the mouse still misbehaves in a particular terminal, run `HELPME_DEBUG_INPUT=/tmp/helpme-input.log helpme` to log raw key and mouse input for troubleshooting terminal protocol differences.
+When mouse capture is enabled, some terminals intercept native drag selection. Hold Shift while dragging (when the terminal supports it), or press `Ctrl+T` to disable mouse capture and use the terminal's native selection/copy. If the mouse still misbehaves in a particular terminal, run `PLAKTA_DEBUG_INPUT=/tmp/plakta-input.log plakta` to log raw key and mouse input for troubleshooting terminal protocol differences.
 
-`helpme` is a separate child process and **cannot directly modify the parent shell's Readline input buffer**. When running `helpme` directly, pressing Enter on a command in the right pane only prints the command to the terminal. To insert it into the input line, use the `Ctrl+G` Bash widget. The widget captures `helpme`'s stdout and writes it into the Readline buffer; the command is never executed automatically.
+`plakta` is a separate child process and **cannot directly modify the parent shell's input buffer**. When running `plakta` directly, pressing Enter on a command in the right pane only prints the command to the terminal. To insert it into the input line, use the `Ctrl+G` Bash or Zsh widget. The widget captures `plakta`'s stdout and inserts it at the cursor, preserving text on both sides. Multi-line `bash:cmd` content keeps its internal newlines and indentation; the command is never executed automatically.
 
 ## Command Markers
 
-Only entries marked with `<!-- cmd -->` are recognized as insertable commands:
+### Inline commands
+
+A `<!-- cmd -->` marker applies only to the **last inline code span before it on
+the same line**. That code span is the insertable command; every other inline
+code on the line remains ordinary text:
+
+```markdown
+- Open a shell: use `docker exec` with image `nginx`. <!-- cmd -->
+```
+
+Here only `nginx` is insertable. `docker exec` stays ordinary inline code. A
+line without the marker is never a command, and the first inline code on a line
+is not treated as a command automatically.
+
+If a marker has no inline code before it, it is ignored with a format warning so
+no empty command item is created. Code after the marker does not become the
+command.
 
 ```markdown
 - List running containers: `docker ps` <!-- cmd -->
 - Config directory: `/etc/nginx`
 ```
 
-The command is the **last** inline code span in the entry. This prevents paths, keybindings, parameters, and other inline code in the description from being misidentified. The marker is invisible in the right content, search results, and status messages.
+### Multi-line commands
 
-The right pane does not show backticks. Non-command inline code uses the dim gray specified by `style.preview.inline_code_fg` (default `#AAAAAA`) with no extra background; code block text uses the same color. The last inline code span in a command entry (the actual output command) uses the accent color, and `style.preview.command_bold` controls whether the `$` prefix and the command text are both bold (enabled by default). Other inline code stays gray. The renderer never adds or changes whitespace around inline code, and the command's original content is preserved. On a selected row, ordinary inline code and code block text use `selected_fg`, while the actual command keeps the accent color and configured bold weight.
+Use a fenced code block tagged `bash:cmd`. The whole block is one selectable
+command and is inserted as one unit:
+
+````markdown
+```bash:cmd
+docker exec -it nginx /bin/bash
+```
+````
+
+Internal newlines and indentation are preserved. There is no per-line command
+selection. Ordinary fenced blocks such as `bash`, `shell`, or `python` are not
+insertable, and `<!-- cmd -->` is not used to mark fenced blocks.
+
+The marker/comment is invisible in the right content, search results, and status
+messages.
+
+The right pane does not show backticks. Non-command inline code uses the dim gray specified by `style.preview.inline_code_fg` (default `#AAAAAA`) with no extra background; code block text uses the same color. The marked inline code span, or the whole `bash:cmd` block, uses the accent color, and `style.preview.command_bold` controls whether the `$` prefix and the command text are both bold (enabled by default). Other inline code stays gray. The renderer never adds or changes whitespace around inline code, and the command's original content is preserved. On a selected row, ordinary inline code and code block text use `selected_fg`, while the actual command keeps the accent color and configured bold weight.
 
 ## Maintaining Content
 
-The bundled example is `help.example.md` (a Chinese version is available as `help.example-zh-CN.md`). Use it as a reference for your own documents and load them through `SERVER_HELP_FILES`; no extra menu file is needed:
+The bundled example is `plakta.example.md` (a Chinese version is available as `plakta.example-zh-CN.md`). Use it as a reference for your own documents and load them through `PLAKTA_FILES`; no extra menu file is needed:
 
 - `#`: the file's top-level category name (prefers the first level-1 heading)
 - `##`: a top-level category
@@ -228,7 +342,7 @@ The English sample document ends with a **Markdown Rendering Test** section that
 Markdown is read and parsed once at startup; switching views during the same run does not re-read files. Only after an external edit via `e` is the content re-read and reparsed. The parsed tree is also cached at:
 
 ```text
-~/.cache/server-help/tree-v5-<sha1 of document paths and contents>.pickle
+~/.cache/plakta/parsed/tree-v6-<sha1 of document paths and contents>.pickle
 ```
 
 The cache is invalidated automatically when the document contents or path order change; a corrupt cache falls back to normal parsing. The cache only affects startup speed, not in-memory navigation.
@@ -246,12 +360,12 @@ Press `e` in the outline or preview pane. The program finds the Markdown file th
 
 ```bash
 export EDITOR=vim
-helpme
+plakta
 ```
 
 ## Browse State
 
-State is stored in `~/.cache/server-help/state-<shell-pid>.json`, isolated per shell session, and records the left-pane expansion/selection, the current pane, the selected right-pane command, and the scroll position. Different SSH windows do not interfere with each other; when Markdown changes invalidate nodes or commands, the state falls back automatically.
+State is stored in `~/.cache/plakta/sessions/state-<shell-pid>.json`, isolated per shell session, and records the left-pane expansion/selection, the current pane, the selected right-pane command, and the scroll position. Different SSH windows do not interfere with each other; when Markdown changes invalidate nodes or commands, the state falls back automatically.
 
 ## Development and Testing
 
@@ -266,12 +380,17 @@ Tests cover the Markdown parse tree, command marker extraction, multi-file loadi
 ## Layout
 
 ```text
-help.py                  # single-file program (PEP 723 inline dependency)
-help.example.md          # built-in English example (default content)
-help.example-zh-CN.md    # Chinese example
-README.md                # English README (this file)
-README-zh-CN.md          # Chinese README
-config.example.toml      # style and keybinding configuration example
-shell/help.bash          # helpme function and Ctrl+G widget
-tests/                   # unittest
+plakta.py                  # single-file program (PEP 723 inline dependency)
+plakta.example.md          # built-in English example (default content)
+plakta.example-zh-CN.md    # Chinese example
+README.md                  # English README (this file)
+README-zh-CN.md            # Chinese README
+config.example.toml        # style and keybinding configuration example
+pyproject.toml             # packaging and `plakta` CLI entry point
+install.sh                 # per-user installer
+update.sh                  # reinstall/update wrapper
+uninstall.sh               # per-user uninstaller
+shell/plakta.bash          # Bash Ctrl+G widget
+shell/plakta.zsh           # Zsh Ctrl+G widget
+tests/                     # unittest
 ```

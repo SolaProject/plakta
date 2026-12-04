@@ -1,6 +1,6 @@
 import unittest
 
-from help import parse_markdown
+from plakta import parse_markdown
 
 
 SAMPLE = """# 标题
@@ -62,6 +62,76 @@ class ParserTests(unittest.TestCase):
     def test_command_is_last_inline_code(self):
         entries = self.root.children[0].children[0].children[0].children
         self.assertEqual(entries[2].command, "systemctl status nginx")
+
+    def test_marker_applies_to_last_code_before_it(self):
+        root = parse_markdown(
+            "## A\n\n"
+            "- 使用 `docker exec` 进入容器，例如 `nginx`。<!-- cmd -->\n"
+        )
+        entry = root.children[0].children[0]
+        self.assertEqual(entry.command, "nginx")
+
+    def test_code_after_marker_is_not_a_command(self):
+        root = parse_markdown(
+            "## A\n\n- 执行 `first` <!-- cmd --> 然后 `second`\n"
+        )
+        entry = root.children[0].children[0]
+        self.assertEqual(entry.command, "first")
+
+    def test_unmarked_inline_code_is_not_a_command(self):
+        root = parse_markdown("## A\n\n- 查看 `nginx` 状态：`systemctl status nginx`\n")
+        entry = root.children[0].children[0]
+        self.assertIsNone(entry.command)
+
+    def test_marker_without_preceding_code_is_ignored(self):
+        with self.assertWarnsRegex(UserWarning, "no preceding inline code"):
+            root = parse_markdown(
+                "## A\n\n- 标记在代码前 <!-- cmd --> `nginx`\n"
+            )
+        entry = root.children[0].children[0]
+        self.assertIsNone(entry.command)
+
+    def test_bash_cmd_fence_is_one_command_block(self):
+        root = parse_markdown(
+            "## A\n\n"
+            "```bash:cmd\n"
+            "docker exec -it nginx /bin/bash\n"
+            "echo \"$(date)\"\n"
+            "```\n"
+        )
+        entries = [
+            node for node in root.walk() if node.kind == "entry"
+        ]
+        self.assertEqual(len(entries), 1)
+        entry = entries[0]
+        self.assertTrue(entry.command_block)
+        self.assertEqual(
+            entry.command,
+            'docker exec -it nginx /bin/bash\necho "$(date)"',
+        )
+
+    def test_ordinary_fences_are_not_commands(self):
+        root = parse_markdown(
+            "## A\n\n"
+            "```bash\n"
+            "echo plain\n"
+            "```\n\n"
+            "```python\n"
+            "print('plain')\n"
+            "```\n"
+        )
+        entries = [node for node in root.walk() if node.kind == "entry"]
+        self.assertEqual(entries, [])
+
+    def test_marker_is_not_used_for_fenced_blocks(self):
+        root = parse_markdown(
+            "## A\n\n"
+            "```bash\n"
+            "echo plain <!-- cmd -->\n"
+            "```\n"
+        )
+        entries = [node for node in root.walk() if node.kind == "entry"]
+        self.assertEqual(entries, [])
 
     def test_marker_is_not_in_display_title(self):
         entry = self.root.children[0].children[0].children[0].children[0]

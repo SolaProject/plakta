@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import help as app
-from help import (
+import plakta as app
+from plakta import (
     AppConfig,
     KeyBindings,
     OutlineStyle,
@@ -20,6 +20,7 @@ from help import (
     normalize_key_name,
     parse_markdown,
     resolve_curses_color,
+    text_cells,
 )
 
 
@@ -156,7 +157,7 @@ class ConfigLoadingTests(unittest.TestCase):
     def test_config_path_uses_xdg_config_home(self):
         with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root)}):
             self.assertEqual(
-                app.config_path(), self.root / "server-help" / "config.toml"
+                app.config_path(), self.root / "plakta" / "config.toml"
             )
 
     def test_example_config_is_valid(self):
@@ -174,6 +175,7 @@ class ConfigLoadingTests(unittest.TestCase):
         self.assertEqual(normalize_key_name("Page_Up"), "pageup")
         self.assertEqual(display_key_name("ctrl+s"), "Ctrl+S")
         self.assertEqual(display_key_name("pageup"), "PgUp")
+        self.assertEqual(display_key_name("e"), "E")
 
     def test_key_tokens_match_curses_input(self):
         self.assertEqual(key_token("\t"), "tab")
@@ -284,13 +286,14 @@ class ConfigRenderingTests(unittest.TestCase):
         muted = [span.text for span in header if span.style == "muted"]
         self.assertIn("Tab", bold)
         self.assertIn("Ctrl+S", bold)
+        self.assertIn("E", bold)
         self.assertTrue(any("Focus" in text for text in muted))
 
         footer = tui._hint_spans(
             "footer_commands",
             {"enter", "left", "toggle_pane", "up", "down", "page_up", "page_down"},
-            index=1,
-            total=2,
+            {"position"},
+            position="Command 1/2",
             enter="Enter",
             left="←",
             toggle_pane="Tab",
@@ -300,10 +303,10 @@ class ConfigRenderingTests(unittest.TestCase):
             page_down="PgDn",
         )
         bold = [span.text for span in footer if span.style == "bold"]
-        muted = [span.text for span in footer if span.style == "muted"]
+        normal = [span.text for span in footer if span.style == "text"]
         self.assertIn("Enter", bold)
         self.assertIn("PgUp", bold)
-        self.assertIn("1", muted)
+        self.assertIn("Command 1/2", normal)
 
         search = tui._hint_spans(
             "search_hints",
@@ -314,6 +317,36 @@ class ConfigRenderingTests(unittest.TestCase):
         )
         bold = [span.text for span in search if span.style == "bold"]
         self.assertEqual(bold, ["↑↓", "Enter", "Esc"])
+
+    def test_header_hints_collapse_by_priority_and_restore(self):
+        tui = Tui(parse_markdown("## A\n"), self.state_path, "hash")
+
+        wide = "".join(span.text for span in tui._header_hint_spans(200))
+        self.assertIn("Esc Quit", wide)
+        self.assertIn("Tab Focus", wide)
+        self.assertIn("Ctrl+E Collapse all", wide)
+        self.assertIn("Ctrl+T Mouse", wide)
+
+        for width in (100, 80, 60, 50, 40, 30, 20, 10):
+            text = "".join(
+                span.text for span in tui._header_hint_spans(width)
+            )
+            self.assertLessEqual(text_cells(text), width)
+
+        narrow = "".join(span.text for span in tui._header_hint_spans(20))
+        self.assertIn("Esc Quit", narrow)
+        self.assertIn("Tab Focus", narrow)
+        self.assertNotIn("Collapse all", narrow)
+        self.assertNotIn("Expand all", narrow)
+        self.assertNotIn("Ctrl+R", narrow)
+
+        # A hidden hint must not disable the actual key.
+        with patch.object(tui, "_edit_current_document") as edit:
+            tui.handle("e")
+            edit.assert_called_once_with()
+
+        restored = "".join(span.text for span in tui._header_hint_spans(200))
+        self.assertEqual(restored, wide)
 
     def test_language_controls_ui_notices(self):
         root = parse_markdown("## A\n\n- note: `x`\n")

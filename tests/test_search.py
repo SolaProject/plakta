@@ -1,7 +1,7 @@
 import unittest
 
-import help as search
-from help import parse_markdown
+import plakta as search
+from plakta import parse_markdown
 
 SAMPLE = """## 服务器维护
 

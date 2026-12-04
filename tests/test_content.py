@@ -1,6 +1,6 @@
 import unittest
 
-from help import build_content_lines, parse_markdown, text_cells
+from plakta import build_content_lines, parse_markdown, text_cells
 
 SAMPLE = """## 服务器维护
 
@@ -152,6 +152,70 @@ class ContentRenderTests(unittest.TestCase):
         self.assertNotIn(
             "nginx", [span.text.strip() for span in command_spans]
         )
+
+    def test_marker_highlights_only_last_code_before_it(self):
+        root = parse_markdown(
+            "## A\n\n"
+            "- 使用 `docker exec` 进入 `nginx`。<!-- cmd --> 后缀 `other`\n"
+        )
+        lines = build_content_lines(root.children[0], 80)
+        spans = [span for line in lines for span in line.spans]
+        commands = [
+            span.text for span in spans if span.style == "command_inline"
+        ]
+        inline = [
+            span.text for span in spans if span.style == "inline"
+        ]
+        self.assertEqual(commands, ["nginx"])
+        self.assertIn("docker exec", inline)
+        self.assertIn("other", inline)
+
+    def test_marker_without_preceding_code_renders_no_command(self):
+        with self.assertWarnsRegex(UserWarning, "no preceding inline code"):
+            root = parse_markdown(
+                "## A\n\n- 标记在代码前 <!-- cmd --> `nginx`\n"
+            )
+        lines = build_content_lines(root.children[0], 80)
+        self.assertFalse(any(line.command_id for line in lines))
+        self.assertFalse(
+            any(
+                span.style == "command_inline"
+                for line in lines
+                for span in line.spans
+            )
+        )
+
+    def test_command_fence_is_one_selectable_block(self):
+        root = parse_markdown(
+            "## A\n\n"
+            "```bash:cmd\n"
+            "docker exec -it nginx /bin/bash\n"
+            "  echo \"$(date)\"\n"
+            "```\n\n"
+            "```bash\n"
+            "echo plain\n"
+            "```\n"
+        )
+        lines = build_content_lines(root.children[0], 80)
+        command_lines = [line for line in lines if line.command_id]
+        self.assertTrue(command_lines)
+        self.assertEqual(
+            {line.command_id for line in command_lines},
+            {command_lines[0].command_id},
+        )
+        rendered = "\n".join(
+            "".join(span.text for span in line.spans) for line in lines
+        )
+        self.assertIn("docker exec -it nginx /bin/bash", rendered)
+        self.assertIn('  echo "$(date)"', rendered)
+        self.assertIn("echo plain", rendered)
+        plain_lines = [
+            line for line in lines if "echo plain" in "".join(
+                span.text for span in line.spans
+            )
+        ]
+        self.assertTrue(plain_lines)
+        self.assertTrue(all(line.command_id is None for line in plain_lines))
 
 
 class GfmRenderTests(unittest.TestCase):

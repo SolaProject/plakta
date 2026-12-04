@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import help as state
-from help import parse_markdown, parse_markdown_documents
+import plakta as state
+from plakta import parse_markdown, parse_markdown_documents
 
 SAMPLE = """## A
 
@@ -152,6 +152,19 @@ class StateTests(unittest.TestCase):
     def test_state_paths_are_per_pid(self):
         self.assertNotEqual(state.state_path("100"), state.state_path("200"))
 
+    def test_state_and_parse_cache_use_plakta_subdirectories(self):
+        with patch.dict(os.environ, {"XDG_CACHE_HOME": self.tmp.name}):
+            base = Path(self.tmp.name) / "plakta"
+            self.assertEqual(
+                state.state_path("123"),
+                base / "sessions" / "state-123.json",
+            )
+            self.assertEqual(state.parsed_cache_dir(), base / "parsed")
+            self.assertEqual(
+                state._tree_cache_path("hash"),
+                base / "parsed" / "tree-v6-hash.pickle",
+            )
+
     def test_reset_state(self):
         with patch.dict(os.environ, {"XDG_CACHE_HOME": self.tmp.name}):
             path = state.state_path("123")
@@ -177,7 +190,7 @@ class PruneStateTests(unittest.TestCase):
         dead = self._make("state-11111.json")
         alive = self._make("state-22222.json")
         default = self._make("state-default.json")
-        unrelated = self._make("tree-v5-abc.pickle")
+        unrelated = self._make("tree-v6-abc.pickle")
         with patch.object(state, "_pid_alive", side_effect=lambda pid: pid == 22222):
             removed = state.prune_states("99999", cache=self.dir)
         self.assertEqual(removed, 1)
