@@ -349,7 +349,7 @@ TRANSLATIONS = {
         "cli_shell_pid_help": (
             "PID of the current interactive shell (defaults to the parent PID)"
         ),
-        "cli_md_help": "Help Markdown path (overrides PLAKTA_FILES)",
+        "cli_md_help": "Help Markdown path (overrides automatic discovery)",
         "config_read_error": "Could not read configuration file {path}: {error}",
         "config_invalid": "Invalid configuration file: {path}",
     },
@@ -422,7 +422,7 @@ TRANSLATIONS = {
         "cli_description": "Plakta：终端交互式帮助工具（curses 双栏）",
         "cli_reset_help": "删除当前 Shell 会话保存的浏览状态",
         "cli_shell_pid_help": "当前交互式 Shell 的 PID（默认使用父进程 PID）",
-        "cli_md_help": "帮助 Markdown 文件路径（覆盖 PLAKTA_FILES）",
+        "cli_md_help": "帮助 Markdown 文件路径（覆盖自动发现）",
         "config_read_error": "无法读取配置文件 {path}：{error}",
         "config_invalid": "配置文件格式无效：{path}",
     },
@@ -4918,6 +4918,7 @@ from typing import TYPE_CHECKING, Optional, Sequence
 
 TREE_CACHE_VERSION = 6
 DEFAULT_MD_NAME = "plakta.example.md"
+PROJECT_MD_NAME = "plakta.md"
 
 
 def _write_bytes_atomic(path: Path, data: bytes) -> None:
@@ -5041,24 +5042,40 @@ def _read_documents(
 
 
 def _env_md_paths() -> List[Path]:
-    """Read PLAKTA_FILES as a colon-separated list of Markdown paths.
-
-    SERVER_HELP_FILES is still accepted for users upgrading from the old name.
-    """
-    raw = os.environ.get("PLAKTA_FILES")
-    if raw is None:
-        raw = os.environ.get("SERVER_HELP_FILES", "")
+    """Read PLAKTA_FILES as a colon-separated list of Markdown paths."""
+    raw = os.environ.get("PLAKTA_FILES", "")
     if not raw.strip():
         return []
     return [Path(part).expanduser() for part in raw.split(":") if part.strip()]
 
 
+def _project_md_path() -> Path:
+    """The optional project-local manual in the launch working directory."""
+    return Path.cwd() / PROJECT_MD_NAME
+
+
+def _dedupe_md_paths(paths: Sequence[Path]) -> List[Path]:
+    """Drop paths that resolve to the same file, preserving first occurrence."""
+    seen: Set[Path] = set()
+    unique: List[Path] = []
+    for path in paths:
+        normalized = path.expanduser().resolve()
+        if normalized in seen:
+            continue
+        seen.add(normalized)
+        unique.append(path)
+    return unique
+
+
 def _resolve_md_paths(args: argparse.Namespace) -> List[Path]:
     if args.md:
         return [Path(args.md).expanduser()]
-    paths = _env_md_paths()
+    paths = list(_env_md_paths())
+    project_path = _project_md_path()
+    if project_path.exists():
+        paths.append(project_path)
     if paths:
-        return paths
+        return _dedupe_md_paths(paths)
     return [Path(__file__).resolve().parent / DEFAULT_MD_NAME]
 
 

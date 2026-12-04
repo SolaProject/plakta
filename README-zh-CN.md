@@ -8,6 +8,7 @@ Plakta 是一个轻量级、面向终端和 Linux 服务器的交互式帮助工
 - 无需系统级安装、venv、requirements.txt、fzf 或后台进程。
 - 启动时读取配置的 Markdown 文档，之后完全在内存中导航。
 - 可以通过 `PLAKTA_FILES` 指定一个或多个自己的 Markdown 文档；每个文件形成独立的顶层目录。
+- 当前工作目录下的 `plakta.md` 会被自动发现，并追加在环境变量指定的文件之后。
 - `plakta`：curses 双栏浏览。左侧是标题树，右侧实时显示当前分类的 Markdown 内容。
 - 在命令上按 Enter 会把该命令打印到标准输出；Ctrl+G Widget 会捕获它并填入 Shell 输入行，**绝不自动执行**。
 - `plakta --reset`：清除当前 Shell 会话的浏览位置。
@@ -145,10 +146,14 @@ plakta --reset         # 重置当前 Shell 的浏览位置
 
 ### 配置 Markdown 文档
 
-默认读取程序目录下的 `plakta.example.md`。设置 `PLAKTA_FILES` 后，程序只读取环境变量指定的文件，不再加载示例文档：
+文档按以下顺序合并加载：
+
+1. `PLAKTA_FILES` 指定的文件，按给出的顺序加载；
+2. 启动 Plakta 时当前工作目录下的 `./plakta.md`，如果存在则追加到最后；
+3. 只有以上两者都不存在时，才使用内置的 `plakta.example.md`。
 
 ```bash
-# 单个文件
+# 全局手册，同时自动加载当前项目的 ./plakta.md
 export PLAKTA_FILES="$HOME/docs/server.md"
 
 # 多个文件，使用 Unix 路径分隔符 ":" 分隔
@@ -158,9 +163,13 @@ export PLAKTA_FILES="$HOME/docs/server.md:$HOME/docs/mac.md"
 export PLAKTA_FILES="docs/server.md:docs/mac.md"
 ```
 
+项目文件只检查启动 Plakta 时所在的当前目录，不搜索父目录、子目录、Git 仓库根目录，也不查找其他文件名。
+
+路径会先解析为绝对路径再判重，因此即使通过 `PLAKTA_FILES` 指定了 `./plakta.md`，也不会重复加载；首次出现的位置保持不变。
+
 每个文件都会成为左侧一个独立的顶层目录，内容不会合并。顶层目录名优先使用文件中第一个一级标题（`# 标题`）；没有一级标题时使用去掉 `.md` 扩展名的文件名。文件内部的 `##`、`###` 等层级保持不变。
 
-`PLAKTA_FILES` 为空或未设置时使用 `plakta.example.md`。如果指定的文件不存在、无法读取或解析失败，程序会输出明确错误并退出，不会静默回退到示例文档。`--md` 仍可用于临时指定单个文件，并优先于环境变量。
+当前目录没有 `plakta.md` 时会直接跳过。`PLAKTA_FILES` 指定的文件不存在或无法读取，或当前目录的 `plakta.md` 无法读取时，程序会输出明确错误并退出，不会静默回退到示例文档。`--md` 仍是单文件覆盖参数，并会绕过自动发现。
 
 ## 外观与快捷键配置
 

@@ -55,13 +55,18 @@ a Python package or per-key external helper.
 `PLAKTA_FILES` is a colon-separated list of Markdown paths. Relative paths
 resolve from the current working directory. Resolution order is:
 
-1. `--md` (single file, retained for command-line overrides)
-2. `PLAKTA_FILES` when it contains at least one non-empty path
-3. bundled `plakta.example.md`
+1. `--md` (single-file override; bypasses automatic discovery)
+2. every non-empty path in `PLAKTA_FILES`, in order
+3. `Path.cwd() / "plakta.md"` if it exists, appended after the env files
+4. bundled `plakta.example.md`, only when neither env paths nor a project file
+   were found
 
-When `PLAKTA_FILES` is set, only those files load; the example is not
-added. Missing, unreadable, or unparseable files are fatal and report an
-explicit error instead of silently falling back.
+The project file is discovered in the launch working directory only. Do not
+search parent directories, Git roots, subdirectories, or alternate filenames.
+Deduplicate by `Path.expanduser().resolve()` while preserving first occurrence,
+so an env path that points at the same file as `./plakta.md` loads once. Missing
+project files are skipped; unreadable project files and all missing/unreadable
+env files are fatal. `SERVER_HELP_FILES` is no longer accepted.
 
 `parse_markdown_documents()` parses each file independently and wraps its tree
 in one top-level category. The wrapper title is the first `#` heading, or the
@@ -413,9 +418,8 @@ PLAKTA_FILES=a.md:b.md uv run --script plakta.py
 uv run --with markdown-it-py python -m unittest discover -s tests -v
 ```
 
-`PLAKTA_FILES` selects one or more content files; `SERVER_HELP_FILES` remains
-accepted as an upgrade fallback. `--md` remains as a single-file override. The
-shebang `#!/usr/bin/env -S uv run --script` allows `./plakta.py` when it is
+`PLAKTA_FILES` selects one or more content files; `./plakta.md` is appended
+automatically when present. `--md` remains a single-file override. The shebang `#!/usr/bin/env -S uv run --script` allows `./plakta.py` when it is
 executable and uv is in PATH. `pyproject.toml` provides the `plakta` entry point
 for `uv tool install`. Tests are stdlib `unittest` and cover parser tree shape,
 marker extraction, multi-file loading and title fallback, two-pane content
@@ -455,8 +459,12 @@ English and Chinese files.
 
 - `uv run --script plakta.py` opens with each document wrapper expanded to its
   `##` categories (deeper sections collapsed) and the right pane showing the
-  selected heading's Markdown immediately. With no `PLAKTA_FILES`, the
-  document wrapper is the example document's `#` title.
+  selected heading's Markdown immediately. With no `PLAKTA_FILES` and no
+  `./plakta.md`, the document wrapper is the example document's `#` title.
+- Run from a directory containing `plakta.md`: it loads alone when the env var
+  is empty, and loads last after `PLAKTA_FILES` entries when the env var is set.
+  Pointing `PLAKTA_FILES` at the same file must not duplicate it; a parent
+  directory's `plakta.md` must not be discovered.
 - `PLAKTA_FILES=a.md:b.md uv run --script plakta.py` shows two independent
   top-level categories, in the same order as the environment variable. A file
   without `#` uses its stem; a missing file prints an error and exits nonzero.

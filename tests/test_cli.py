@@ -96,11 +96,13 @@ class DocumentSourceTests(unittest.TestCase):
             {
                 "XDG_CACHE_HOME": str(self.root / "cache"),
                 "PLAKTA_FILES": "",
-                "SERVER_HELP_FILES": "",
             },
         )
         env.start()
         self.addCleanup(env.stop)
+        previous = os.getcwd()
+        os.chdir(self.root)
+        self.addCleanup(os.chdir, previous)
 
     def _write(self, name, text):
         path = self.root / name
@@ -127,16 +129,153 @@ class DocumentSourceTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual([child.title for child in roots[0].children], ["Server Help"])
 
-    def test_legacy_env_name_is_still_accepted(self):
+    def test_project_file_is_used_when_env_is_empty(self):
         path = self._write(
-            "legacy.md",
-            "# 旧变量\n\n## 分类\n\n- 命令：`echo legacy` <!-- cmd -->\n",
+            "plakta.md",
+            "# Project Manual\n\n## Build\n\n- 构建：`make build` <!-- cmd -->\n",
         )
-        del os.environ["PLAKTA_FILES"]
-        os.environ["SERVER_HELP_FILES"] = str(path)
+        os.environ["PLAKTA_FILES"] = ""
         code, roots = self._run_main()
         self.assertEqual(code, 0)
-        self.assertEqual([child.title for child in roots[0].children], ["旧变量"])
+        root = roots[0]
+        self.assertEqual([child.title for child in root.children], ["Project Manual"])
+        self.assertEqual(
+            root.children[0].source_path, str(path.expanduser().resolve())
+        )
+        commands = [node.command for node in root.walk() if node.command]
+        self.assertEqual(commands, ["make build"])
+
+    def test_env_files_and_project_file_are_appended_in_order(self):
+        global_file = self._write(
+            "global.md",
+            "# Global\n\n## Docker\n\n- 容器：`docker ps` <!-- cmd -->\n",
+        )
+        project_file = self._write(
+            "plakta.md",
+            "# Project\n\n## Test\n\n- 测试：`make test` <!-- cmd -->\n",
+        )
+        os.environ["PLAKTA_FILES"] = str(global_file)
+        code, roots = self._run_main()
+        self.assertEqual(code, 0)
+        root = roots[0]
+        self.assertEqual([child.title for child in root.children], ["Global", "Project"])
+        self.assertEqual(
+            [child.source_path for child in root.children],
+            [
+                str(global_file.expanduser().resolve()),
+                str(project_file.expanduser().resolve()),
+            ],
+        )
+
+    def test_project_file_is_deduped_against_env_path(self):
+        project_file = self._write(
+            "plakta.md",
+            "# Project\n\n## Test\n\n- 测试：`make test` <!-- cmd -->\n",
+        )
+        for spec in (
+            "plakta.md",
+            str(project_file),
+            str(project_file.expanduser().resolve()),
+        ):
+            with self.subTest(spec=spec):
+                os.environ["PLAKTA_FILES"] = spec
+                code, roots = self._run_main()
+                self.assertEqual(code, 0)
+                self.assertEqual(
+                    [child.title for child in roots[0].children],
+                    ["Project"],
+                )
+
+    def test_unreadable_project_file_reports_error(self):
+        (self.root / "plakta.md").mkdir()
+        os.environ["PLAKTA_FILES"] = ""
+        err = io.StringIO()
+        roots = []
+        with patch("plakta.run", side_effect=lambda **kwargs: roots.append(kwargs["root"])):
+            with redirect_stderr(err):
+                code = cli.main(["--shell-pid", "123"])
+        self.assertEqual(code, 1)
+        self.assertEqual(roots, [])
+        self.assertIn("Could not read help file", err.getvalue())
+        self.assertIn("plakta.md", err.getvalue())
+
+    def test_parent_project_file_is_not_discovered(self):
+        self._write(
+            "plakta.md",
+            "# Parent\n\n## Parent\n\n- 父级：`echo parent` <!-- cmd -->\n",
+        )
+        child = self.root / "child"
+        child.mkdir()
+        os.environ["PLAKTA_FILES"] = ""
+        os.chdir(child)
+        try:
+            code, roots = self._run_main()
+        finally:
+            os.chdir(self.root)
+        self.assertEqual(code, 0)
+        self.assertEqual([child.title for child in roots[0].children], ["Server Help"])
+
+    def test_different_working_directories_discover_their_own_project_file(self):
+        first = self.root / "first"
+        second = self.root / "second"
+        first.mkdir()
+        second.mkdir()
+        (first / "plakta.md").write_text(
+            "# First Project\n\n## One\n\n- 一：`echo one` <!-- cmd -->\n",
+            encoding="utf-8",
+        )
+        (second / "plakta.md").write_text(
+            "# Second Project\n\n## Two\n\n- 二：`echo two` <!-- cmd -->\n",
+            encoding="utf-8",
+        )
+        os.environ["PLAKTA_FILES"] = ""
+        for directory, title in (
+            (first, "First Project"),
+            (second, "Second Project"),
+        ):
+            with self.subTest(directory=directory):
+                os.chdir(directory)
+                try:
+                    code, roots = self._run_main()
+                finally:
+                    os.chdir(self.root)
+                self.assertEqual(code, 0)
+                self.assertEqual(
+                    [child.title for child in roots[0].children], [title]
+                )
+
+    def test_md_flag_bypasses_project_discovery(self):
+        self._write(
+            "plakta.md",
+            "# Project\n\n## Project\n\n- 项目：`echo project` <!-- cmd -->\n",
+        )
+        explicit = self._write(
+            "explicit.md",
+            "# Explicit\n\n## Explicit\n\n- 明确：`echo explicit` <!-- cmd -->\n",
+        )
+        os.environ["PLAKTA_FILES"] = ""
+        code, roots = self._run_main(
+            ["--md", str(explicit), "--shell-pid", "123"]
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual([child.title for child in roots[0].children], ["Explicit"])
+
+    def test_env_error_is_not_bypassed_by_project_file(self):
+        self._write(
+            "plakta.md",
+            "# Project\n\n## Test\n\n- 测试：`make test` <!-- cmd -->\n",
+        )
+        missing = self.root / "missing.md"
+        os.environ["PLAKTA_FILES"] = str(missing)
+        err = io.StringIO()
+        roots = []
+        with patch("plakta.run", side_effect=lambda **kwargs: roots.append(kwargs["root"])):
+            with redirect_stderr(err):
+                code = cli.main(["--shell-pid", "123"])
+        self.assertEqual(code, 1)
+        self.assertEqual(roots, [])
+        self.assertIn("Could not read help file", err.getvalue())
+        self.assertIn(str(missing), err.getvalue())
 
     def test_single_file_uses_first_h1_as_top_level(self):
         path = self._write(

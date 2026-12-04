@@ -8,6 +8,7 @@ Plakta is a lightweight, interactive help browser for Linux servers and terminal
 - No system-wide installation, venv, `requirements.txt`, fzf, or background process is needed.
 - Configured Markdown documents are read at startup, then navigation stays entirely in memory.
 - `PLAKTA_FILES` can point at one or more of your own Markdown files; each file becomes an independent top-level category.
+- A `plakta.md` file in the current working directory is discovered automatically and appended after the environment files.
 - `plakta`: curses two-pane browsing. The left pane is a heading tree; the right pane shows the selected category's Markdown content live.
 - Pressing Enter on a command prints it to stdout. The Ctrl+G widget captures it and inserts it into the shell input line, and **never executes it automatically**.
 - `plakta --reset`: clears the browse position for the current shell session.
@@ -145,10 +146,14 @@ The top shortcut bar fits the terminal width. When space is short it hides low-p
 
 ### Configure Markdown Documents
 
-By default, the program reads `plakta.example.md` from its own directory. When `PLAKTA_FILES` is set, only the files named by the environment variable are loaded, and the example document is not added:
+Documents are combined in this order:
+
+1. files named by `PLAKTA_FILES`, in the order given;
+2. `./plakta.md` in the launch working directory, appended last if it exists;
+3. the bundled `plakta.example.md`, only when neither of the above exists.
 
 ```bash
-# Single file
+# Global manual, plus the current project's ./plakta.md automatically
 export PLAKTA_FILES="$HOME/docs/server.md"
 
 # Multiple files, separated by the Unix path separator ":"
@@ -158,9 +163,13 @@ export PLAKTA_FILES="$HOME/docs/server.md:$HOME/docs/mac.md"
 export PLAKTA_FILES="docs/server.md:docs/mac.md"
 ```
 
+The project file is only `./plakta.md` in the directory where Plakta is launched. Parent directories, subdirectories, Git roots, and other filenames are not searched.
+
+Duplicate paths are ignored after resolving them to absolute paths, so specifying `./plakta.md` through `PLAKTA_FILES` does not load it twice. The first occurrence keeps its position.
+
 Each file becomes an independent top-level category on the left; content is never merged. The category name prefers the file's first level-1 heading (`# Title`); if there is no level-1 heading, the filename without the `.md` extension is used. The internal `##`, `###`, and deeper levels keep their original order.
 
-When `PLAKTA_FILES` is empty or unset, `plakta.example.md` is used. If a configured file is missing, unreadable, or fails to parse, the program prints an explicit error and exits instead of silently falling back to the example. `--md` still overrides the environment variable for a single file.
+A missing `./plakta.md` is simply skipped. A missing or unreadable file named by `PLAKTA_FILES`, or an unreadable `./plakta.md`, prints an explicit error and exits without silently falling back to the example. `--md` remains a single-file override and bypasses automatic discovery.
 
 A Chinese version of the sample document is included as `plakta.example-zh-CN.md`.
 
