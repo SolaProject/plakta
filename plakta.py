@@ -1573,7 +1573,11 @@ def load_state(path: Path, root: Node, md_hash: str) -> UiState:
     except (OSError, ValueError, TypeError):
         data = None
 
-    if isinstance(data, dict) and data.get("version") == STATE_VERSION:
+    if (
+        isinstance(data, dict)
+        and data.get("version") == STATE_VERSION
+        and data.get("md_hash") == md_hash
+    ):
         raw_expanded = data.get("expanded", [])
         if isinstance(raw_expanded, list):
             state.expanded = {

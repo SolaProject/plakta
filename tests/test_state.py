@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import plakta as state
-from plakta import parse_markdown, parse_markdown_documents
+from plakta import default_expanded, parse_markdown, parse_markdown_documents
 
 SAMPLE = """## A
 
@@ -69,6 +69,25 @@ class StateTests(unittest.TestCase):
         self.assertEqual(saved.scroll, 5)
         self.assertEqual(saved.left_offset, 2)
 
+    def test_changed_document_hash_uses_default_expansion(self):
+        first = parse_markdown_documents(
+            [("a.md", "# A\n\n## One\n\n- x\n")]
+        )
+        second = parse_markdown_documents(
+            [("b.md", "# B\n\n## Two\n\n- y\n")]
+        )
+        state.save_state(
+            self.path,
+            first,
+            set(),
+            first.children[0].id,
+            "hash-a",
+        )
+        saved = state.load_state(self.path, second, "hash-b")
+        self.assertEqual(saved.expanded, default_expanded(second))
+        self.assertIn(second.children[0].id, saved.expanded)
+        self.assertEqual(saved.cursor, second.children[0].id)
+
     def test_corrupt_file_falls_back_to_collapsed_root(self):
         self.path.write_text("{not json", encoding="utf-8")
         saved = state.load_state(self.path, self.root, "hash")
@@ -81,6 +100,7 @@ class StateTests(unittest.TestCase):
             json.dumps(
                 {
                     "version": state.STATE_VERSION,
+                    "md_hash": "hash",
                     "cursor": "sec-doesnotexist",
                     "expanded": ["sec-doesnotexist"],
                     "pane": "sideways",
@@ -104,6 +124,7 @@ class StateTests(unittest.TestCase):
             json.dumps(
                 {
                     "version": state.STATE_VERSION,
+                    "md_hash": "hash",
                     "cursor": "en-doesnotexist",
                     "expanded": [],
                 }
@@ -137,6 +158,7 @@ class StateTests(unittest.TestCase):
             json.dumps(
                 {
                     "version": state.STATE_VERSION,
+                    "md_hash": "hash",
                     "cursor": section.id,
                     "expanded": [],
                     "command": entry.id,

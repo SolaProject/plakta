@@ -1,183 +1,174 @@
-# 服务器帮助
+# Plakta 示例手册
 
-> `plakta` 打开双栏浏览（左侧大纲、右侧内容）；在命令上按 Enter 会输出命令，在 Shell 中按 Ctrl+G 可将其填入输入行，不会自动执行。
+> 一份面向 Linux 和 macOS 日常使用的实用操作手册。运行前请把 `<source>`、`<port>`、`/dev/...`、`user@host` 等占位符替换为实际值。带可插入标记的命令可以送入 Shell 输入行，但 Plakta 绝不会自动执行它们。
 
-## 服务器维护
+## 磁盘空间管理
 
-### Docker
+### 查看当前目录下各子目录的大小
 
-**运行维护**
+`du` 可以显示当前目录下各个一级子目录占用的磁盘空间。
 
-- 查看运行状态（实时）：`docker stats` <!-- cmd -->
-- 查看单次资源占用快照：`docker stats --no-stream` <!-- cmd -->
-- 查看运行中容器：`docker ps` <!-- cmd -->
-- 查看所有容器：`docker ps -a` <!-- cmd -->
-- 进入运行中容器（镜像含 bash）：`docker exec -it <container> /bin/bash` <!-- cmd -->
-- 进入运行中容器（镜像不含 bash）：`docker exec -it <container> /bin/sh` <!-- cmd -->
-- 实时查看最近 100 行容器日志：`docker logs -f --tail 100 <container>` <!-- cmd -->
+- GNU/Linux：`du -h --max-depth=1 .` <!-- cmd -->
+- macOS：`du -h -d 1 .` <!-- cmd -->
 
-**系统清理**
+输出中也会包含当前目录 `.`。GNU `du` 使用 `--max-depth`，macOS `du` 使用 `-d`。人类可读的大小经过了近似换算，和文件管理器显示的数字可能略有差异。
 
-- 删除镜像：`docker rmi <image>` <!-- cmd -->
-- 删除容器：`docker rm <container>` <!-- cmd -->
-- 清理无用容器、网络、镜像：`docker system prune` <!-- cmd -->
-- **风险提示**：`docker system prune` 会删除未使用的容器、网络和悬空镜像；执行前确认影响，不要在未理解后果时运行。
+### 查找大于 1 GB 的文件
 
-### Nginx（Linux）
+- Linux 和 macOS 通用：`find . -type f -size +1G -print` <!-- cmd -->
 
-**服务管理**
+该命令会搜索当前目录及其子目录。`-type f` 只保留普通文件，`-size +1G` 表示大于约 1 GB。需要跨平台时不要使用 `-printf` 等 GNU 专有选项。
 
-- 启动服务：`sudo systemctl start nginx` <!-- cmd -->
-- 重启服务：`sudo systemctl restart nginx` <!-- cmd -->
+## 文件同步
 
-**常用路径**
+### 使用 rsync 同步本地目录
 
-- 日志目录：`/var/log/nginx`
-- 配置目录：`/etc/nginx`
+`<source>` 和 `<destination>` 是真实目录路径的占位符。请保留引号，避免 Shell 把 `<` 和 `>` 解释为重定向。确认两个路径无误后再替换。
 
-### Nginx（MacOS）
+- macOS 安装较新的 rsync：`brew install rsync` <!-- cmd -->
 
-**服务管理**
-
-- 启动服务：`brew services start nginx` <!-- cmd -->
-- 重启服务：`brew services restart nginx` <!-- cmd -->
-
-**常用路径**
-
-- 日志目录：`/opt/homebrew/var/log/nginx`
-- 配置目录：`/opt/homebrew/etc/nginx`
-
-## 终端操作
-
-- 搜索历史命令：Ctrl+r，继续检索上一个命令 Ctrl+r
-- 前往行首：Ctrl+a
-- 前往行尾：Ctrl+e
-- 使用上一行命令末尾参数：Esc + .
-
-## 虚拟终端
-
-### tmux
-
-**日常工作流**
-
-- 新建具名会话：`tmux new -s <name>` <!-- cmd -->
-- 分离会话（任务继续在后台运行）：Ctrl+b 后 d
-- 恢复会话：`tmux attach -t <name>` <!-- cmd -->
-- 会话外关闭会话：`tmux kill-session -t <name>` <!-- cmd -->
-
-**其他快捷键**
-
-- 显示现有会话：`tmux ls` <!-- cmd -->
-- 切换会话：Ctrl+b 后 s
-- 重命名会话：Ctrl+b 后 $
-- 进入复制/滚屏模式：Ctrl+b 后 [，进入滚屏模式后 / 查找、q 或 Esc 退出
-
-**配置文件**
-
-```conf
-# ~/.tmux.conf
-set -g mouse on
-set -g history-limit 10000
+```bash:cmd
+rsync -ah --info=progress2 \
+  --exclude='.cache/' \
+  --exclude='node_modules/' \
+  "<source>/" "<destination>/"
 ```
 
-### screen
+说明：
 
-**日常工作流**
+- `<source>/` 末尾的 `/` 表示复制源目录中的**内容**到目标目录；不加 `/` 时，rsync 会在目标下创建同名子目录。
+- `--exclude='.cache/'` 和 `--exclude='node_modules/'` 会跳过这些目录。
+- `--info=progress2` 显示一条整体传输进度。故意不使用 `-v`，避免逐条输出文件名占满终端。
+- macOS 自带的 rsync 通常版本较旧，不支持 `--info=progress2`；如果报错，请用 Homebrew 安装新版。
 
-- 新建具名会话：`screen -S <name>` <!-- cmd -->
-- 分离会话（任务继续在后台运行）：Ctrl+a 后 d
-- 恢复会话：`screen -r <name/id>` <!-- cmd -->
-- 会话外关闭会话：`screen -S <name> -X quit` <!-- cmd -->
-- 会话内关闭会话：`exit` 或 Ctrl+d <!-- cmd -->
+模拟输出（数字会变化）：
 
-**其他快捷键**
-
-- 显示现有会话：`screen -ls` <!-- cmd -->
-- 重命名会话：Ctrl+a 后 `:sessionname <name>`
-- 进入复制/滚屏模式：Ctrl+a 后 [
-
-## Git
-
-- 取消单个文件追踪（保留本地文件）：`git rm --cached 文件名` <!-- cmd -->
-- 取消整个文件夹追踪（保留本地文件）：`git rm -r --cached 文件夹名` <!-- cmd -->
-
-## Markdown 渲染测试
-
-> 这一整块用于检查右侧内容栏对 GitHub Markdown 元素的显示效果，可以随时删除。
-
-### 基础语法
-
-**文字样式**
-
-- 粗体：**这是粗体文字**
-- 斜体：*这是斜体文字*
-- 粗斜体：***这是粗斜体文字***
-- 删除线：~~这段文字已经被删除~~
-- 行内代码：`systemctl status nginx`
-- 链接：[GitHub](https://github.com)
-- 自动链接：<https://example.com>
-- 图片：![示例图片替代文字](https://example.com/image.png)
-- 转义字符：\*这不是斜体\*
-
-普通段落可以同时包含 **粗体**、*斜体*、~~删除线~~、`行内代码` 和 [链接](https://example.com)，用来观察同一行内多种样式的组合效果。
-
-> 这是一段引用文字。
->
-> 引用中也可以包含 **粗体**、`行内代码` 和 [链接](https://example.com)。
->
-> > 这是嵌套引用，用来检查引用层级是否仍然可读。
-
----
-
-### 列表与任务
-
-**无序列表**
-
-- 第一项
-- 第二项
-  - 嵌套项 A
-  - 嵌套项 B
-    - 更深一层的条目
-- 第三项
-
-**有序列表**
-
-1. 第一步
-2. 第二步
-   1. 子步骤一
-   2. 子步骤二
-3. 第三步
-
-**任务列表**
-
-- [x] 已经完成的任务
-- [ ] 尚未完成的任务
-- [ ] 带行内代码的任务：`docker ps`
-
-### 表格
-
-| 命令 | 说明 | 示例 |
-|:---|:---:|---:|
-| `docker ps` | 查看容器 | `docker ps` |
-| `docker logs` | 查看日志 | `docker logs -f <c>` |
-| `git status` | Git 状态 | `git status` |
-
-### 代码块
-
-```bash
-# 多行命令示例
-docker ps --format 'table {{.Names}}\t{{.Status}}'
-docker logs -f --tail 100 <container>
+```text
+      1,234,567,890  42%   12.34MB/s    0:01:23 (xfr#12, to-chk=45/78)
 ```
 
-```python
-for i in range(3):
-    print(i)
+该命令可能覆盖或删除目标目录中的文件，执行前请仔细检查源和目标。
+
+## HTTP 请求
+
+### 获取 HTTP 响应状态码
+
+```bash:cmd
+curl -sS -o /dev/null \
+  -w 'HTTP Status: %{http_code}\n' \
+  https://www.google.com/
 ```
 
-### 长文本与折行
+`-sS` 隐藏进度条但保留错误信息；`-o /dev/null` 丢弃响应正文；`-w` 输出状态码。目标网站必须从当前网络可以访问。
 
-这是一段比较长的普通文本，用来测试右侧内容栏在终端宽度较窄时的自动折行效果。程序会按照终端单元格宽度换行，并尽量保持中文、英文和行内代码 `docker exec -it <container> /bin/sh` 的可读性。
+模拟输出（实际状态码可能变化）：
 
-- 长条目：这是一条很长的帮助说明，用来验证右侧内容栏在换行后仍然保持正确的缩进和可读性，同时不会影响命令选择状态。
-- 命令条目：`docker run --rm -it --name demo alpine /bin/sh` <!-- cmd -->
+```text
+HTTP Status: 200
+```
+
+## 系统 I/O 与网络流量
+
+### 查看磁盘读写统计
+
+Linux 通常使用 `iostat`，它来自 `sysstat` 软件包：
+
+- Ubuntu/Debian 安装：`sudo apt install sysstat` <!-- cmd -->
+- 每秒显示一次扩展磁盘统计：`iostat -dx 1` <!-- cmd -->
+
+macOS 自带 `iostat`：
+
+- `iostat -d 1` <!-- cmd -->
+
+两种工具并不等价。列含义、采样方式和统计口径都不同，应在同一平台上观察趋势，不要直接拿输出逐项比较。
+
+### 查看网络接口流量统计
+
+Linux 也使用 `sysstat` 中的 `sar`：
+
+- `sar -n DEV 1` <!-- cmd -->
+
+macOS 使用系统自带的 `netstat`：
+
+- `netstat -I en0 -w 1` <!-- cmd -->
+
+`en0` 只是示例接口名。Wi-Fi、以太网、VPN 和虚拟接口的实际名称可能不同，请替换为要观察的接口。Linux 与 macOS 的输出格式和计数口径并不相同。
+
+## 磁盘设备管理
+
+### 查看磁盘设备
+
+- Linux：`lsblk -f` <!-- cmd -->
+- macOS：`diskutil list` <!-- cmd -->
+
+### 查看挂载点
+
+- Linux：`findmnt` <!-- cmd -->
+- macOS：`mount` <!-- cmd -->
+
+### 挂载磁盘
+
+- Linux：`sudo mount /dev/sdb1 /mnt/data` <!-- cmd -->
+- macOS：`diskutil mount /dev/disk4s1` <!-- cmd -->
+
+`/dev/sdb1`、`/dev/disk4s1` 和 `/mnt/data` 都是示例值，请根据实际设备与挂载点替换。挂载和卸载通常需要管理员权限。
+
+### 卸载磁盘
+
+- Linux：`sudo umount /mnt/data` <!-- cmd -->
+- macOS：`diskutil unmount /dev/disk4s1` <!-- cmd -->
+
+卸载前确认没有进程仍在使用该磁盘上的文件。本手册不包含分区、格式化和磁盘修复操作，因为这些操作可能破坏数据。
+
+## 端口与进程
+
+### 查询指定端口对应的进程
+
+- `lsof -nP -i :8080` <!-- cmd -->
+- 权限不足时：`sudo lsof -nP -i :8080` <!-- cmd -->
+
+请把 `8080` 替换为需要检查的端口号。`-n` 不解析 DNS，`-P` 不解析服务名，通常能更快得到结果。Linux 和 macOS 都可以使用该命令；精简安装的 Linux 可能需要先安装 `lsof` 软件包。
+
+## 后台任务与持久会话
+
+### 将前台运行的 Bash 任务转入后台
+
+1. 按 `Ctrl+Z` 暂停当前前台任务。
+2. 让任务在后台继续运行：`bg` <!-- cmd -->
+3. 将任务从当前 Shell 的作业表中移除：`disown` <!-- cmd -->
+
+`Ctrl+Z` 发送暂停信号，`bg` 让暂停的任务在后台继续，`disown` 把任务从 Bash 作业管理中移除。`disown` **不会**把进程迁移到独立会话，也不能保证任务在终端关闭或 SSH 断开后继续运行。只应在合适的 Bash 作业管理场景中使用。
+
+### 使用 tmux 运行可重新连接的长期会话
+
+tmux 并不是所有 Linux 或 macOS 系统默认安装的工具。
+
+- Ubuntu/Debian：`sudo apt install tmux` <!-- cmd -->
+- macOS：`brew install tmux` <!-- cmd -->
+
+创建一个命名会话：
+
+- `tmux new -s mytask` <!-- cmd -->
+
+在 tmux 中按 `Ctrl+B`，再按 `D` 分离会话。会话会继续在后台运行，并保留一个之后可以重新连接的交互式终端。
+
+- 重新连接：`tmux attach -t mytask` <!-- cmd -->
+- 查看现有会话：`tmux ls` <!-- cmd -->
+
+和普通后台任务不同，tmux 保留的是可分离、可重新连接的交互式终端会话。
+
+## SSH 密钥管理
+
+### 生成 Ed25519 密钥
+
+- `ssh-keygen -t ed25519` <!-- cmd -->
+
+命令会询问密钥保存位置以及是否设置密码。直接按 Enter 可以使用默认位置。请妥善保护私钥；复制到服务器上的应当只有对应的 `.pub` 公钥文件。
+
+### 将公钥复制到远程服务器
+
+- `ssh-copy-id user@host` <!-- cmd -->
+
+请将 `user@host` 替换为远程用户名和主机地址。部分 macOS 系统默认不包含 `ssh-copy-id`，可以用 Homebrew 安装：
+
+- `brew install ssh-copy-id` <!-- cmd -->

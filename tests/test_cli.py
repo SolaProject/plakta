@@ -119,15 +119,15 @@ class DocumentSourceTests(unittest.TestCase):
     def test_default_loads_example_document(self):
         code, roots = self._run_main()
         self.assertEqual(code, 0)
-        self.assertEqual([child.title for child in roots[0].children], ["Server Help"])
+        self.assertEqual([child.title for child in roots[0].children], ["Plakta Example Manual"])
         commands = [node.command for node in roots[0].walk() if node.command]
-        self.assertIn("docker ps", commands)
+        self.assertIn("du -h --max-depth=1 .", commands)
 
     def test_empty_env_falls_back_to_example_document(self):
         os.environ["PLAKTA_FILES"] = ""
         code, roots = self._run_main()
         self.assertEqual(code, 0)
-        self.assertEqual([child.title for child in roots[0].children], ["Server Help"])
+        self.assertEqual([child.title for child in roots[0].children], ["Plakta Example Manual"])
 
     def test_project_file_is_used_when_env_is_empty(self):
         path = self._write(
@@ -213,7 +213,7 @@ class DocumentSourceTests(unittest.TestCase):
         finally:
             os.chdir(self.root)
         self.assertEqual(code, 0)
-        self.assertEqual([child.title for child in roots[0].children], ["Server Help"])
+        self.assertEqual([child.title for child in roots[0].children], ["Plakta Example Manual"])
 
     def test_different_working_directories_discover_their_own_project_file(self):
         first = self.root / "first"

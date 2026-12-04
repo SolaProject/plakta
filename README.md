@@ -346,7 +346,7 @@ The bundled example is `plakta.example.md` (a Chinese version is available as `p
 - Fenced code block: configuration or multi-line examples
 - The right pane also supports GitHub Markdown strikethrough, links, image placeholders, ordered lists, nested lists, task lists, and tables; on narrow terminals tables switch to a field-style layout so cells are not truncated
 
-The English sample document ends with a **Markdown Rendering Test** section that exercises these elements so you can check how they look at different terminal widths. Delete it whenever you like.
+The bundled example is organized around practical tasks such as disk usage, rsync, HTTP checks, I/O statistics, disk devices, ports, background sessions, and SSH keys.
 
 Markdown is read and parsed once at startup; switching views during the same run does not re-read files. Only after an external edit via `e` is the content re-read and reparsed. The parsed tree is also cached at:
 

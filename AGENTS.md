@@ -346,8 +346,9 @@ blocks, and keep the actual command accent plus configured bold. Preserve the
 code/command distinction when changing `inline_spans()` or command-item
 rendering.
 
-`plakta.example.md` ends with a `Markdown 渲染测试` category that exercises these
-elements. It is test content and can be removed without affecting the tool.
+The bundled examples exercise headings, lists, inline code, `bash:cmd`
+blocks, ordinary fenced output, and the command markers without adding a
+separate rendering-test category.
 
 A category with no output commands is not an error: the right pane still shows
 its content and PageUp/PageDown scroll it. Enter shows a notice.
@@ -355,6 +356,10 @@ its content and PageUp/PageDown scroll it. Enter shows a notice.
 ## Cache and state
 
 - State: `~/.cache/plakta/sessions/state-<shell-pid>.json`.
+- `load_state()` restores expansion/cursor/command/scroll only when the saved
+  `md_hash` matches the current document set. A different file or changed
+  content starts from `default_expanded()` so the document wrapper opens to its
+  `##` categories instead of inheriting stale expansion state.
 - Pass `$BASHPID` from the Bash widget; direct `plakta` falls back to `os.getppid()`.
 - `STATE_VERSION` is 4 and persists `expanded`, `cursor`, `pane`, `command`,
   `scroll`, and `left_offset`. Older versions are ignored so upgrades start
@@ -450,10 +455,15 @@ depending on other files beside the script.
 
 ## Initial content policy
 
-`plakta.example.md` is the English default and covers Docker, Nginx (Linux + macOS), terminal, tmux, screen, and Git. `plakta.example-zh-CN.md` is its Simplified Chinese mirror. Preserve the corrections in both: `tmux kill-session` (not `kill-name`), a
-`/bin/sh` fallback for bash-less containers, and an explicit destructive warning
-for `docker system prune`. README language links must point to the matching
-English and Chinese files.
+`plakta.example.md` is the English default and `plakta.example-zh-CN.md` is its
+Simplified Chinese mirror. They contain exactly eight task categories: disk
+space, file sync, HTTP requests, system I/O and network traffic, disk devices,
+ports and processes, background tasks and persistent sessions, and SSH keys.
+Keep both mirrors structurally aligned, use only the documented `<!-- cmd -->`
+and `bash:cmd` command syntax, label simulated output clearly, preserve the
+Linux/macOS distinctions, and keep risky operations (rsync, mount/umount)
+explained without adding partition/format/repair instructions. README language
+links must point to the matching English and Chinese files.
 
 ## Manual verification
 
