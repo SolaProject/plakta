@@ -4,6 +4,8 @@
 
 Plakta is a lightweight, interactive help browser for Linux servers and terminals. It is a single-file Python program with PEP 723 inline dependencies, and it can also be installed as a normal per-user `uv tool`.
 
+![Plakta demo](assets/demo.gif)
+
 - The source is one file, `plakta.py`; the bundled `plakta.example.md` is the default content source.
 - No system-wide installation, venv, `requirements.txt`, fzf, or background process is needed.
 - Configured Markdown documents are read at startup, then navigation stays entirely in memory.

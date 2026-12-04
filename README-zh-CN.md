@@ -4,6 +4,8 @@
 
 Plakta 是一个轻量级、面向终端和 Linux 服务器的交互式帮助工具。程序本身是单文件 Python 脚本，使用 PEP 723 内联依赖，也可以作为普通 `uv tool` 按当前用户安装。
 
+![Plakta 演示](assets/demo.gif)
+
 - 源码只有 `plakta.py`；内置的 `plakta.example.md` 是默认内容来源。
 - 无需系统级安装、venv、requirements.txt、fzf 或后台进程。
 - 启动时读取配置的 Markdown 文档，之后完全在内存中导航。
