@@ -386,6 +386,7 @@ plakta.example.md         # 内置英文示例文档（未配置时的默认内�
 plakta.example-zh-CN.md   # 中文示例文档
 README.md                 # 英文 README
 README-zh-CN.md           # 中文 README（本文件）
+LICENSE                   # GPL-3.0-or-later 许可证文本
 config.example.toml       # 样式与快捷键配置示例
 pyproject.toml            # 打包配置与 `plakta` 命令入口
 install.sh                # 当前用户安装脚本
@@ -395,3 +396,9 @@ shell/plakta.bash         # Bash Ctrl+G Widget
 shell/plakta.zsh          # Zsh Ctrl+G Widget
 tests/                    # unittest
 ```
+
+## 许可证
+
+本项目采用 GNU 通用公共许可证第 3 版或（由你选择）任何更新版本（GPL-3.0-or-later）授权。完整文本见 [LICENSE](LICENSE)。
+
+版权所有 (C) 2026 SolaProject。

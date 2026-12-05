@@ -1,4 +1,12 @@
 #!/usr/bin/env -S uv run --script
+# Copyright (C) 2026 SolaProject
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# This program is free software: you can redistribute it and/or modify it
+# under the terms of the GNU General Public License as published by the Free
+# Software Foundation, either version 3 of the License, or (at your option)
+# any later version. It is distributed WITHOUT ANY WARRANTY; see the
+# LICENSE file or <https://www.gnu.org/licenses/> for details.
 # /// script
 # requires-python = ">=3.10"
 # dependencies = [

@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (C) 2026 SolaProject
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Update an installed Plakta.
 #
 # Updating is the same idempotent operation as installing: install.sh upgrades

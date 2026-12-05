@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (C) 2026 SolaProject
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Plakta installer.
 #
 # Local checkout:

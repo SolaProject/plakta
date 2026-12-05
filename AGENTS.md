@@ -25,6 +25,7 @@ plakta.example.md         # built-in English example and default content source
 plakta.example-zh-CN.md   # Simplified Chinese example document
 README.md                 # English README
 README-zh-CN.md           # Simplified Chinese README
+LICENSE                   # GPL-3.0-or-later license text
 config.example.toml       # style + keybinding configuration example
 pyproject.toml            # packaging and `plakta` CLI entry point
 install.sh                # POSIX per-user installer

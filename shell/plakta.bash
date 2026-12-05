@@ -1,3 +1,5 @@
+# Copyright (C) 2026 SolaProject
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Plakta Bash integration. install.sh copies this file to:
 #   $XDG_CONFIG_HOME/plakta/bash.sh
 #

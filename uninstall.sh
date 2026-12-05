@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (C) 2026 SolaProject
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Plakta uninstaller.
 #
 #   ./uninstall.sh            # remove the tool and shell integration

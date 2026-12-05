@@ -396,6 +396,7 @@ plakta.example.md          # built-in English example (default content)
 plakta.example-zh-CN.md    # Chinese example
 README.md                  # English README (this file)
 README-zh-CN.md            # Chinese README
+LICENSE                    # GPL-3.0-or-later license text
 config.example.toml        # style and keybinding configuration example
 pyproject.toml             # packaging and `plakta` CLI entry point
 install.sh                 # per-user installer
@@ -405,3 +406,9 @@ shell/plakta.bash          # Bash Ctrl+G widget
 shell/plakta.zsh           # Zsh Ctrl+G widget
 tests/                     # unittest
 ```
+
+## License
+
+Licensed under the GNU General Public License, version 3 or (at your option) any later version (GPL-3.0-or-later). See [LICENSE](LICENSE) for the full text.
+
+Copyright (C) 2026 SolaProject.
